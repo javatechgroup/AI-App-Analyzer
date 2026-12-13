@@ -1,0 +1,9 @@
+{
+  "name": "ai-app-analyzer-playwright-runner",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "playwright": "^1.52.0"
+  }
+}

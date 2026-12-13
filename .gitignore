@@ -1,0 +1,25 @@
+# Maven / Java
+target/
+*.jar
+*.war
+*.ear
+.mvn/timing.properties
+!/.mvn/wrapper/maven-wrapper.jar
+
+# Local H2 DB & Artifact Storage
+data/
+storage/
+
+# Node / React / Playwright
+frontend/node_modules/
+frontend/dist/
+playwright-runner/node_modules/
+playwright-runner/test-results/
+playwright-runner/playwright-report/
+
+# IDE & OS
+.idea/
+*.iml
+.vscode/
+.DS_Store
+Thumbs.db

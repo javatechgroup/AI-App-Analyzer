@@ -1,0 +1,34 @@
+spring:
+  application:
+    name: ai-app-analyzer
+  profiles:
+    default: dev
+  threads:
+    virtual:
+      enabled: true
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+
+server:
+  port: ${SERVER_PORT:8080}
+
+app:
+  cors:
+    allowed-origins: ${APP_CORS_ORIGINS:http://localhost:5173}
+  storage:
+    runs-dir: ${APP_STORAGE_RUNS_DIR:./storage/runs}
+    retention-days: 14
+  security:
+    jwt-secret: ${APP_JWT_SECRET:dev-only-change-this-32-byte-minimum-jwt-secret-key}
+    jwt-expiration-ms: 86400000
+    encryption-key-base64: ${APP_ENCRYPTION_KEY:MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=}
+  agent-bridge:
+    mode: ${AGENT_BRIDGE_MODE:demo}
+    callback-base-url: ${APP_CALLBACK_BASE_URL:http://localhost:8080}
+    antigravity-ls-address: ${ANTIGRAVITY_LS_ADDRESS:}
+    antigravity-csrf-token: ${ANTIGRAVITY_CSRF_TOKEN:}

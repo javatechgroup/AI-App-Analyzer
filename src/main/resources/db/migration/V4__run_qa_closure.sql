@@ -1,0 +1,3 @@
+ALTER TABLE test_runs ADD COLUMN closed_by BIGINT NULL;
+ALTER TABLE test_runs ADD COLUMN closed_at TIMESTAMP NULL;
+ALTER TABLE test_runs ADD COLUMN close_note VARCHAR(500) NULL;
