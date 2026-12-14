@@ -63,13 +63,6 @@ public class TestRun {
     @Column(name = "skipped_count", nullable = false)
     private int skippedCount;
 
-    @Column(name = "assigned_to_user_id")
-    private Long assignedToUserId;
-
-    @Enumerated(EnumType.STRING)
-    @Column(name = "assigned_department", length = 20)
-    private Department assignedDepartment;
-
     @Column(nullable = false)
     private boolean pinned;
 
@@ -84,15 +77,6 @@ public class TestRun {
 
     @Column(name = "finished_at")
     private Instant finishedAt;
-
-    @Column(name = "closed_by")
-    private Long closedByUserId;
-
-    @Column(name = "closed_at")
-    private Instant closedAt;
-
-    @Column(name = "close_note", length = 500)
-    private String closeNote;
 
     public TestRun() {
     }
@@ -220,22 +204,6 @@ public class TestRun {
         this.skippedCount = skippedCount;
     }
 
-    public Long getAssignedToUserId() {
-        return assignedToUserId;
-    }
-
-    public void setAssignedToUserId(Long assignedToUserId) {
-        this.assignedToUserId = assignedToUserId;
-    }
-
-    public Department getAssignedDepartment() {
-        return assignedDepartment;
-    }
-
-    public void setAssignedDepartment(Department assignedDepartment) {
-        this.assignedDepartment = assignedDepartment;
-    }
-
     public boolean isPinned() {
         return pinned;
     }
@@ -270,29 +238,5 @@ public class TestRun {
 
     public void setFinishedAt(Instant finishedAt) {
         this.finishedAt = finishedAt;
-    }
-
-    public Long getClosedByUserId() {
-        return closedByUserId;
-    }
-
-    public void setClosedByUserId(Long closedByUserId) {
-        this.closedByUserId = closedByUserId;
-    }
-
-    public Instant getClosedAt() {
-        return closedAt;
-    }
-
-    public void setClosedAt(Instant closedAt) {
-        this.closedAt = closedAt;
-    }
-
-    public String getCloseNote() {
-        return closeNote;
-    }
-
-    public void setCloseNote(String closeNote) {
-        this.closeNote = closeNote;
     }
 }

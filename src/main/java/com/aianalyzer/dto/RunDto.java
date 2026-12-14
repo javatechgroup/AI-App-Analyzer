@@ -1,7 +1,6 @@
 package com.aianalyzer.dto;
 
 import com.aianalyzer.domain.ApprovalStatus;
-import com.aianalyzer.domain.Department;
 import com.aianalyzer.domain.IssueCategory;
 import com.aianalyzer.domain.RunStatus;
 import com.aianalyzer.domain.RunType;
@@ -31,19 +30,11 @@ public final class RunDto {
     public record RunFilter(
             Long projectId,
             String jiraId,
-            Boolean assignedToMe,
-            Boolean includeReverify,
             RunStatus status
     ) {
     }
 
-    public record CloseRunRequest(
-            @Size(max = 500) String note
-    ) {
-    }
-
     public record ReverifyFilter(
-            Department department,
             String search
     ) {
     }
@@ -83,20 +74,20 @@ public final class RunDto {
             String screenshotPath,
             String videoPath,
             String tracePath,
-            Long assignedToUserId,
-            String assignedToName,
-            Department assignedDepartment
+            Long reverifyRunId,
+            TestCaseStatus reverifyStatus,
+            String reverifiedByName,
+            Instant reverifiedAt,
+            String reverifyErrorMessage,
+            String reverifyLogPath,
+            String reverifyScreenshotPath,
+            String reverifyVideoPath,
+            Long reverifyDurationMs
     ) {
     }
 
     public record UpdateTestSelectionRequest(
             @NotEmpty List<Long> selectedTestCaseIds
-    ) {
-    }
-
-    public record AssignRunRequest(
-            Long assignedToUserId,
-            Department assignedDepartment
     ) {
     }
 
@@ -113,9 +104,6 @@ public final class RunDto {
             TestCategory testCategory,
             Long requestedBy,
             String requestedByName,
-            Long assignedToUserId,
-            String assignedToName,
-            Department assignedDepartment,
             String rootCauseSummary,
             IssueCategory issueCategory,
             String proposedDiff,
@@ -143,18 +131,11 @@ public final class RunDto {
             int passedCount,
             int failedCount,
             int skippedCount,
-            Long assignedToUserId,
-            String assignedToName,
-            String assignedToEmail,
-            Department assignedDepartment,
             boolean pinned,
             Long triggeredBy,
+            String triggeredByName,
             Instant startedAt,
             Instant finishedAt,
-            Long closedByUserId,
-            String closedByName,
-            Instant closedAt,
-            String closeNote,
             int attemptCount,
             RunFixRollup fixRollup
     ) {
@@ -177,18 +158,11 @@ public final class RunDto {
             int passedCount,
             int failedCount,
             int skippedCount,
-            Long assignedToUserId,
-            String assignedToName,
-            String assignedToEmail,
-            Department assignedDepartment,
             boolean pinned,
             Long triggeredBy,
+            String triggeredByName,
             Instant startedAt,
             Instant finishedAt,
-            Long closedByUserId,
-            String closedByName,
-            Instant closedAt,
-            String closeNote,
             int attemptCount,
             RunFixRollup fixRollup,
             List<RunEventResponse> events,

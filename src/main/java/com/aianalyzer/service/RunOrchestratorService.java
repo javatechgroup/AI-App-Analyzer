@@ -2,10 +2,8 @@ package com.aianalyzer.service;
 
 import com.aianalyzer.bridge.AgentBridge;
 import com.aianalyzer.bridge.RunAnalysisCommand;
+import com.aianalyzer.bridge.RunExecutionCommand;
 import com.aianalyzer.config.AppProperties;
-import com.aianalyzer.domain.ApprovalStatus;
-import com.aianalyzer.dto.RunDto.AssignRunRequest;
-import com.aianalyzer.dto.RunDto.CloseRunRequest;
 import com.aianalyzer.dto.RunDto.PinRunRequest;
 import com.aianalyzer.dto.RunDto.RunDetailResponse;
 import com.aianalyzer.dto.RunDto.StartRunRequest;
@@ -40,9 +38,6 @@ public class RunOrchestratorService {
 
     public RunDetailResponse initiateRun(AuthenticatedUser currentUser, StartRunRequest request) {
         CreatedRunHandle created = testRunService.createRunRecord(currentUser, request);
-        String callbackBase = appProperties.agentBridge() != null && appProperties.agentBridge().callbackBaseUrl() != null
-                ? appProperties.agentBridge().callbackBaseUrl()
-                : "http://localhost:8080";
         RunAnalysisCommand command = new RunAnalysisCommand(
                 created.runId(),
                 created.jiraId(),
@@ -50,7 +45,7 @@ public class RunOrchestratorService {
                 created.jiraDescription(),
                 created.localRepoPath(),
                 created.appBaseUrl(),
-                callbackBase,
+                callbackBaseUrl(),
                 created.rawCallbackToken()
         );
         agentBridge.startAnalysis(command);
@@ -63,17 +58,9 @@ public class RunOrchestratorService {
     }
 
     public RunDetailResponse executeSelectedTests(Long runId) {
-        String callbackBase = appProperties.agentBridge() != null && appProperties.agentBridge().callbackBaseUrl() != null
-                ? appProperties.agentBridge().callbackBaseUrl()
-                : "http://localhost:8080";
-        PreparedExecutionHandle prepared = testRunService.prepareExecution(runId, callbackBase);
+        PreparedExecutionHandle prepared = testRunService.prepareExecution(runId, callbackBaseUrl());
         agentCallbackService.recordProgress(runId, prepared.initialProgress());
         agentBridge.executeSelectedTests(prepared.command());
-        return testRunQueryService.getRunDetail(runId);
-    }
-
-    public RunDetailResponse assignRun(Long runId, AssignRunRequest request) {
-        testRunService.assignRun(runId, request);
         return testRunQueryService.getRunDetail(runId);
     }
 
@@ -82,17 +69,15 @@ public class RunOrchestratorService {
         return testRunQueryService.getRunDetail(runId);
     }
 
-    public RunDetailResponse closeRun(AuthenticatedUser currentUser, Long runId, CloseRunRequest request) {
-        RunDetailResponse detail = testRunQueryService.getRunDetail(runId);
-        testRunService.closeRun(currentUser, runId, request, detail.fixRollup().openFailedCases());
+    public RunDetailResponse reverifyTestCase(AuthenticatedUser currentUser, Long runId, Long testCaseId) {
+        RunExecutionCommand command = testRunService.prepareTestCaseReverify(currentUser, runId, testCaseId, callbackBaseUrl());
+        agentBridge.executeSelectedTests(command);
         return testRunQueryService.getRunDetail(runId);
     }
 
-    public RunDetailResponse reopenRun(AuthenticatedUser currentUser, Long runId) {
-        RunDetailResponse detail = testRunQueryService.getRunDetail(runId);
-        boolean hasPendingRca = detail.rcaPlans().stream()
-                .anyMatch(p -> p.approvalStatus() == ApprovalStatus.PENDING);
-        testRunService.reopenRun(currentUser, runId, hasPendingRca);
-        return testRunQueryService.getRunDetail(runId);
+    private String callbackBaseUrl() {
+        return appProperties.agentBridge() != null && appProperties.agentBridge().callbackBaseUrl() != null
+                ? appProperties.agentBridge().callbackBaseUrl()
+                : "http://localhost:8080";
     }
 }

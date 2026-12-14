@@ -9,6 +9,5 @@ public enum RunStatus {
     RCA_PENDING,
     FIXING,
     COMPLETED,
-    CLOSED,
     FAILED
 }

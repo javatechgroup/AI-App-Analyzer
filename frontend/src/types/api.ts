@@ -1,12 +1,4 @@
-export type Role =
-  | 'ADMIN'
-  | 'MANAGER'
-  | 'QA_TESTER'
-  | 'UI_DEVELOPER'
-  | 'BACKEND_DEVELOPER'
-  | 'SECURITY_ENGINEER';
-
-export type Department = 'ALL' | 'QA' | 'UI' | 'DEV' | 'SECURITY';
+export type Role = 'ADMIN' | 'USER';
 
 export type JiraMode = 'MOCK' | 'LIVE';
 
@@ -29,7 +21,6 @@ export type RunStatus =
   | 'RCA_PENDING'
   | 'FIXING'
   | 'COMPLETED'
-  | 'CLOSED'
   | 'FAILED';
 
 export interface UserProfile {
@@ -37,7 +28,6 @@ export interface UserProfile {
   name: string;
   email: string;
   role: Role;
-  department: Department;
 }
 
 export interface LoginResponse {
@@ -46,7 +36,6 @@ export interface LoginResponse {
 }
 
 export interface UserRecord extends UserProfile {
-  managerId: number | null;
   active: boolean;
   createdAt: string;
 }
@@ -101,18 +90,11 @@ export interface RunSummaryRecord {
   passedCount: number;
   failedCount: number;
   skippedCount: number;
-  assignedToUserId: number | null;
-  assignedToName: string | null;
-  assignedToEmail: string | null;
-  assignedDepartment: Department | null;
   pinned: boolean;
   triggeredBy: number;
+  triggeredByName?: string | null;
   startedAt: string;
   finishedAt: string | null;
-  closedByUserId: number | null;
-  closedByName: string | null;
-  closedAt: string | null;
-  closeNote: string | null;
   attemptCount: number;
   fixRollup?: RunFixRollup;
 }
@@ -133,9 +115,15 @@ export interface TestCaseRecord {
   screenshotPath: string | null;
   videoPath: string | null;
   tracePath: string | null;
-  assignedToUserId: number | null;
-  assignedToName: string | null;
-  assignedDepartment: Department | null;
+  reverifyRunId: number | null;
+  reverifyStatus: TestCaseStatus | null;
+  reverifiedByName: string | null;
+  reverifiedAt: string | null;
+  reverifyErrorMessage: string | null;
+  reverifyLogPath: string | null;
+  reverifyScreenshotPath: string | null;
+  reverifyVideoPath: string | null;
+  reverifyDurationMs: number | null;
 }
 
 export interface RcaPlanRecord {
@@ -146,9 +134,6 @@ export interface RcaPlanRecord {
   testCategory: TestCategory | null;
   requestedBy: number;
   requestedByName: string;
-  assignedToUserId: number | null;
-  assignedToName: string | null;
-  assignedDepartment: Department | null;
   rootCauseSummary: string;
   issueCategory: IssueCategory;
   proposedDiff: string;
@@ -161,10 +146,30 @@ export interface RcaPlanRecord {
   executedAt: string | null;
 }
 
-export interface RunDetailRecord extends RunSummaryRecord {
+export interface RunDetailRecord {
+  id: number;
+  projectId: number;
+  projectName: string;
+  jiraId: string;
+  jiraTitle: string | null;
   jiraDescription: string | null;
   jiraAssigneeEmail: string | null;
+  localRepoPath: string;
+  runType: RunType;
+  parentRunId: number | null;
+  status: RunStatus;
   aiSummary: string | null;
+  totalCount: number;
+  passedCount: number;
+  failedCount: number;
+  skippedCount: number;
+  pinned: boolean;
+  triggeredBy: number;
+  triggeredByName?: string | null;
+  startedAt: string;
+  finishedAt: string | null;
+  attemptCount: number;
+  fixRollup?: RunFixRollup;
   events: RunEventRecord[];
   testCases: TestCaseRecord[];
   rcaPlans: RcaPlanRecord[];

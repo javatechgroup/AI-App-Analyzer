@@ -1,7 +1,6 @@
 package com.aianalyzer.security;
 
 import com.aianalyzer.config.AppProperties;
-import com.aianalyzer.domain.Department;
 import com.aianalyzer.domain.Role;
 import com.aianalyzer.domain.User;
 import io.jsonwebtoken.Claims;
@@ -31,7 +30,6 @@ public class JwtTokenProvider {
                 .claim("uid", user.getId())
                 .claim("name", user.getName())
                 .claim("role", user.getRole().name())
-                .claim("dept", user.getDepartment().name())
                 .issuedAt(now)
                 .expiration(expiry)
                 .signWith(signingKey)
@@ -48,8 +46,8 @@ public class JwtTokenProvider {
         Long id = claims.get("uid", Long.class);
         String name = claims.get("name", String.class);
         String email = claims.getSubject();
-        Role role = Role.valueOf(claims.get("role", String.class));
-        Department department = Department.valueOf(claims.get("dept", String.class));
-        return new AuthenticatedUser(id, name, email, role, department);
+        String rawRole = claims.get("role", String.class);
+        Role role = "ADMIN".equals(rawRole) ? Role.ADMIN : Role.USER;
+        return new AuthenticatedUser(id, name, email, role);
     }
 }

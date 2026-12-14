@@ -133,12 +133,12 @@ public class BackendExecutorRunner {
             StringBuilder logBuilder
     ) {
         String loginUrl = command.appBaseUrl() + "/api/auth/login";
-        String samplePayload = "{\"email\":\"qa@local\",\"password\":\"<wrong-password>\"}";
+        String samplePayload = "{\"email\":\"user@local\",\"password\":\"<wrong-password>\"}";
         try {
             ResponseEntity<String> okRes = client.post()
                     .uri("/api/auth/login")
                     .contentType(MediaType.APPLICATION_JSON)
-                    .body(Map.of("email", "qa@local", "password", "InvalidWrongPassword!"))
+                    .body(Map.of("email", "user@local", "password", "InvalidWrongPassword!"))
                     .retrieve()
                     .toEntity(String.class);
             appendHttpExchange(logBuilder, "POST", loginUrl, samplePayload, okRes.getStatusCode().value());

@@ -2,14 +2,11 @@ package com.aianalyzer.service;
 
 import com.aianalyzer.bridge.AgentCallbackSink;
 import com.aianalyzer.domain.ApprovalStatus;
-import com.aianalyzer.domain.Department;
 import com.aianalyzer.domain.RcaPlan;
 import com.aianalyzer.domain.RunEvent;
 import com.aianalyzer.domain.RunStatus;
-import com.aianalyzer.domain.RunType;
 import com.aianalyzer.domain.TestCase;
 import com.aianalyzer.domain.TestCaseStatus;
-import com.aianalyzer.domain.TestCategory;
 import com.aianalyzer.domain.TestRun;
 import com.aianalyzer.dto.CallbackDto.ExecutionResultItem;
 import com.aianalyzer.dto.CallbackDto.GeneratedTestCaseItem;
@@ -32,12 +29,10 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -121,8 +116,6 @@ public class AgentCallbackService implements AgentCallbackSink {
             testCaseRepository.deleteAll(existing);
         }
 
-        Map<String, TestCase> prevByCode = loadPreviousCasesByCode(run);
-
         List<TestCase> entities = new ArrayList<>(request.testCases().size());
         for (GeneratedTestCaseItem item : request.testCases()) {
             TestCase entity = new TestCase();
@@ -131,15 +124,10 @@ public class AgentCallbackService implements AgentCallbackSink {
             entity.setCategory(item.category());
             entity.setTitle(item.title().trim());
             entity.setPreconditions(item.preconditions());
-            entity.setStepsJson(serializeSteps(item.steps()));
+            entity.setStepsJson(serializeStrings(item.steps()));
             entity.setExpectedResult(item.expectedResult().trim());
             entity.setSelected(true);
             entity.setStatus(TestCaseStatus.PENDING);
-            TestCase prevCase = prevByCode.get(entity.getCode().toUpperCase());
-            if (prevCase != null) {
-                entity.setAssignedToUserId(prevCase.getAssignedToUserId());
-                entity.setAssignedDepartment(prevCase.getAssignedDepartment());
-            }
             entities.add(entity);
         }
         testCaseRepository.saveAll(entities);
@@ -238,31 +226,14 @@ public class AgentCallbackService implements AgentCallbackSink {
         }
         testCaseRepository.saveAll(cases);
 
-        int carriedPlans = (run.getRunType() == RunType.INITIAL && failed > 0)
-                ? carryForwardPendingRcaPlans(run, cases)
-                : 0;
-
         run.setAiSummary(request.aiSummary().trim());
         run.setTotalCount(cases.size());
         run.setPassedCount(passed);
         run.setFailedCount(failed);
         run.setSkippedCount(skipped);
         run.setFinishedAt(Instant.now());
-        if (carriedPlans > 0) {
-            run.setStatus(RunStatus.RCA_PENDING);
-        } else {
-            run.setStatus(failed > 0 ? RunStatus.REPORT_READY : RunStatus.COMPLETED);
-        }
+        run.setStatus(failed > 0 ? RunStatus.REPORT_READY : RunStatus.COMPLETED);
         testRunRepository.save(run);
-
-        if (carriedPlans > 0) {
-            runEventRepository.save(new RunEvent(
-                    runId,
-                    "RCA_CARRIED_FORWARD",
-                    "DONE",
-                    "Preserved " + carriedPlans + " pending RCA plan(s) and assignee(s) for still-failing test(s)"
-            ));
-        }
 
         RunEvent event = runEventRepository.save(new RunEvent(
                 runId,
@@ -301,11 +272,11 @@ public class AgentCallbackService implements AgentCallbackSink {
         Long runId = run.getId();
         Map<String, TestCase> casesByCode = testCaseRepository.findByRunIdOrderByIdAsc(runId).stream()
                 .collect(Collectors.toMap(tc -> tc.getCode().toUpperCase(), Function.identity(), (a, b) -> a));
-        Map<String, RcaPlan> pendingByCode = indexPendingPlansByCode(runId);
+        Map<String, RcaPlan> existingByCode = indexExistingPlansByCode(runId);
 
         List<RcaPlan> plansToSave = new ArrayList<>(requests.size());
         for (RcaCallbackRequest req : requests) {
-            plansToSave.add(upsertPlanEntity(run, req, casesByCode, pendingByCode));
+            plansToSave.add(upsertPlanEntity(run, req, casesByCode, existingByCode));
         }
         List<RcaPlan> savedPlans = rcaPlanRepository.saveAll(plansToSave);
 
@@ -313,8 +284,8 @@ public class AgentCallbackService implements AgentCallbackSink {
         testRunRepository.save(run);
 
         String message = savedPlans.size() == 1
-                ? "RCA & Resolution Plan #" + savedPlans.get(0).getId() + " ready for Engineer review"
-                : "Updated " + savedPlans.size() + " per-bug RCA & Resolution Plans ready for team triage";
+                ? "RCA & Fix Plan #" + savedPlans.get(0).getId() + " ready to apply"
+                : "Updated " + savedPlans.size() + " RCA & Fix Plan(s) ready to apply";
 
         RunEvent event = runEventRepository.save(new RunEvent(runId, "RCA_READY", "DONE", message));
 
@@ -327,13 +298,13 @@ public class AgentCallbackService implements AgentCallbackSink {
         ));
     }
 
-    private Map<String, RcaPlan> indexPendingPlansByCode(Long runId) {
+    // Keep one active RcaPlan per testCaseCode so regenerating RCA updates it cleanly instead of duplicating cards.
+    private Map<String, RcaPlan> indexExistingPlansByCode(Long runId) {
         return rcaPlanRepository.findByRunIdOrderByIdDesc(runId).stream()
-                .filter(p -> p.getApprovalStatus() == ApprovalStatus.PENDING)
                 .collect(Collectors.toMap(
                         p -> p.getTestCaseCode() != null ? p.getTestCaseCode().trim().toUpperCase() : "__RUN__",
                         Function.identity(),
-                        (a, b) -> a
+                        (newest, older) -> newest
                 ));
     }
 
@@ -341,13 +312,13 @@ public class AgentCallbackService implements AgentCallbackSink {
             TestRun run,
             RcaCallbackRequest req,
             Map<String, TestCase> casesByCode,
-            Map<String, RcaPlan> pendingByCode
+            Map<String, RcaPlan> existingByCode
     ) {
         String codeKey = req.testCaseCode() != null && !req.testCaseCode().isBlank()
                 ? req.testCaseCode().trim().toUpperCase()
                 : null;
         TestCase linkedCase = codeKey != null ? casesByCode.get(codeKey) : null;
-        RcaPlan existing = pendingByCode.get(codeKey != null ? codeKey : "__RUN__");
+        RcaPlan existing = existingByCode.get(codeKey != null ? codeKey : "__RUN__");
 
         RcaPlan plan = existing != null ? existing : new RcaPlan();
         plan.setRunId(run.getId());
@@ -357,124 +328,18 @@ public class AgentCallbackService implements AgentCallbackSink {
         plan.setAffectedFilesJson(serializeStrings(req.affectedFiles()));
         plan.setProposedDiff(req.proposedDiff());
         plan.setApprovalStatus(ApprovalStatus.PENDING);
+        plan.setApprovedBy(null);
+        plan.setApprovedAt(null);
+        plan.setExecutedAt(null);
+        plan.setRejectionReason(null);
 
-        if (req.assignedToUserId() != null) {
-            plan.setAssignedToUserId(req.assignedToUserId());
-        } else if (existing == null && linkedCase != null) {
-            plan.setAssignedToUserId(linkedCase.getAssignedToUserId());
-        } else if (existing == null) {
-            plan.setAssignedToUserId(null);
-        }
-        assignCaseAndDepartment(plan, linkedCase, req);
-        return plan;
-    }
-
-    private void assignCaseAndDepartment(RcaPlan plan, TestCase linkedCase, RcaCallbackRequest req) {
         if (linkedCase != null) {
             plan.setTestCaseId(linkedCase.getId());
             plan.setTestCaseCode(linkedCase.getCode());
-            if (req.assignedDepartment() != null) {
-                plan.setAssignedDepartment(req.assignedDepartment());
-            } else if (plan.getAssignedDepartment() == null) {
-                plan.setAssignedDepartment(
-                        linkedCase.getAssignedDepartment() != null
-                                ? linkedCase.getAssignedDepartment()
-                                : defaultDepartmentFor(linkedCase.getCategory())
-                );
-            }
-            return;
+        } else if (codeKey != null) {
+            plan.setTestCaseCode(codeKey);
         }
-        if (req.testCaseCode() != null && !req.testCaseCode().isBlank()) {
-            plan.setTestCaseCode(req.testCaseCode().trim().toUpperCase());
-        }
-        if (req.assignedDepartment() != null) {
-            plan.setAssignedDepartment(req.assignedDepartment());
-        }
-    }
-
-    private Department defaultDepartmentFor(TestCategory category) {
-        return switch (category) {
-            case FRONTEND -> Department.UI;
-            case BACKEND -> Department.DEV;
-            case SECURITY -> Department.SECURITY;
-        };
-    }
-
-    private Map<String, TestCase> loadPreviousCasesByCode(TestRun currentRun) {
-        if (currentRun.getRunType() != RunType.INITIAL) {
-            return Map.of();
-        }
-        List<TestRun> prevRuns = testRunRepository.findPreviousInitialRuns(
-                currentRun.getProjectId(), currentRun.getJiraId(), currentRun.getId(), PageRequest.of(0, 1)
-        );
-        if (prevRuns.isEmpty()) {
-            return Map.of();
-        }
-        return testCaseRepository.findByRunIdOrderByIdAsc(prevRuns.get(0).getId()).stream()
-                .collect(Collectors.toMap(tc -> tc.getCode().toUpperCase(), Function.identity(), (a, b) -> a));
-    }
-
-    private int carryForwardPendingRcaPlans(TestRun currentRun, List<TestCase> currentCases) {
-        List<TestRun> prevRuns = testRunRepository.findPreviousInitialRuns(
-                currentRun.getProjectId(), currentRun.getJiraId(), currentRun.getId(), PageRequest.of(0, 1)
-        );
-        if (prevRuns.isEmpty()) {
-            return 0;
-        }
-        Map<String, TestCase> failedByCode = currentCases.stream()
-                .filter(tc -> tc.getStatus() == TestCaseStatus.FAILED)
-                .collect(Collectors.toMap(tc -> tc.getCode().toUpperCase(), Function.identity(), (a, b) -> a));
-        if (failedByCode.isEmpty()) {
-            return 0;
-        }
-        Set<String> alreadyPresentCodes = rcaPlanRepository.findByRunIdOrderByIdDesc(currentRun.getId()).stream()
-                .map(RcaPlan::getTestCaseCode)
-                .filter(c -> c != null && !c.isBlank())
-                .map(String::toUpperCase)
-                .collect(Collectors.toSet());
-
-        List<RcaPlan> prevPending = rcaPlanRepository.findByRunIdOrderByIdDesc(prevRuns.get(0).getId()).stream()
-                .filter(p -> p.getApprovalStatus() == ApprovalStatus.PENDING)
-                .filter(p -> p.getTestCaseCode() != null)
-                .toList();
-        List<RcaPlan> toSave = new ArrayList<>();
-        for (RcaPlan prev : prevPending) {
-            String codeKey = prev.getTestCaseCode().trim().toUpperCase();
-            TestCase targetCase = failedByCode.get(codeKey);
-            if (targetCase == null || alreadyPresentCodes.contains(codeKey)) {
-                continue;
-            }
-            toSave.add(clonePendingPlanForRun(currentRun.getId(), targetCase, prev));
-        }
-        if (toSave.isEmpty()) {
-            return 0;
-        }
-        rcaPlanRepository.saveAll(toSave);
-        return toSave.size();
-    }
-
-    private RcaPlan clonePendingPlanForRun(Long newRunId, TestCase targetCase, RcaPlan prev) {
-        RcaPlan copy = new RcaPlan();
-        copy.setRunId(newRunId);
-        copy.setTestCaseId(targetCase.getId());
-        copy.setTestCaseCode(targetCase.getCode());
-        copy.setRequestedBy(prev.getRequestedBy());
-        copy.setAssignedToUserId(
-                targetCase.getAssignedToUserId() != null ? targetCase.getAssignedToUserId() : prev.getAssignedToUserId()
-        );
-        copy.setAssignedDepartment(
-                targetCase.getAssignedDepartment() != null ? targetCase.getAssignedDepartment() : prev.getAssignedDepartment()
-        );
-        copy.setRootCauseSummary(prev.getRootCauseSummary());
-        copy.setIssueCategory(prev.getIssueCategory());
-        copy.setAffectedFilesJson(prev.getAffectedFilesJson());
-        copy.setProposedDiff(prev.getProposedDiff());
-        copy.setApprovalStatus(ApprovalStatus.PENDING);
-        return copy;
-    }
-
-    private String serializeSteps(List<String> steps) {
-        return serializeStrings(steps);
+        return plan;
     }
 
     private String serializeStrings(List<String> items) {

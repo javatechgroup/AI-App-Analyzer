@@ -8,11 +8,10 @@ import com.aianalyzer.domain.RunEvent;
 import com.aianalyzer.domain.RunStatus;
 import com.aianalyzer.domain.RunType;
 import com.aianalyzer.domain.TestCase;
+import com.aianalyzer.domain.TestCaseStatus;
 import com.aianalyzer.domain.TestRun;
 import com.aianalyzer.domain.User;
 import com.aianalyzer.dto.CallbackDto.ProgressCallbackRequest;
-import com.aianalyzer.dto.RunDto.AssignRunRequest;
-import com.aianalyzer.dto.RunDto.CloseRunRequest;
 import com.aianalyzer.dto.RunDto.PinRunRequest;
 import com.aianalyzer.dto.RunDto.StartRunRequest;
 import com.aianalyzer.dto.RunDto.UpdateTestSelectionRequest;
@@ -28,7 +27,6 @@ import com.aianalyzer.security.AuthenticatedUser;
 import com.aianalyzer.security.CallbackTokenService;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.time.Instant;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -105,15 +103,6 @@ public class TestRunService {
         run.setStatus(RunStatus.QUEUED);
         run.setCallbackTokenHash(callbackTokenService.hashToken(rawCallbackToken));
         run.setTriggeredBy(currentUser.id());
-
-        if (issue.assigneeEmail() != null) {
-            userRepository.findByEmailIgnoreCase(issue.assigneeEmail())
-                    .filter(User::isActive)
-                    .ifPresent(assignee -> {
-                        run.setAssignedToUserId(assignee.getId());
-                        run.setAssignedDepartment(assignee.getDepartment());
-                    });
-        }
 
         TestRun saved = testRunRepository.save(run);
         String sourceLabel = project.getJiraMode() == JiraMode.MOCK ? "Mock Jira" : "Live Jira";
@@ -193,28 +182,6 @@ public class TestRunService {
     }
 
     @Transactional
-    public void assignRun(Long runId, AssignRunRequest request) {
-        TestRun run = testRunRepository.findById(runId)
-                .orElseThrow(() -> new NotFoundException("Test run not found: " + runId));
-        String assignedLabel = "Team Queue";
-        if (request.assignedToUserId() != null) {
-            User target = userRepository.findById(request.assignedToUserId())
-                    .orElseThrow(() -> new NotFoundException("Assignee user not found: " + request.assignedToUserId()));
-            run.setAssignedToUserId(target.getId());
-            run.setAssignedDepartment(request.assignedDepartment() != null ? request.assignedDepartment() : target.getDepartment());
-            assignedLabel = target.getName() + " (" + target.getRole() + ")";
-        } else {
-            run.setAssignedToUserId(null);
-            run.setAssignedDepartment(request.assignedDepartment());
-            if (request.assignedDepartment() != null) {
-                assignedLabel = request.assignedDepartment().name() + " Queue";
-            }
-        }
-        testRunRepository.save(run);
-        runEventRepository.save(new RunEvent(runId, "RUN_ASSIGNED", "DONE", "Run assigned to " + assignedLabel));
-    }
-
-    @Transactional
     public void setPinned(Long runId, PinRunRequest request) {
         TestRun run = testRunRepository.findById(runId)
                 .orElseThrow(() -> new NotFoundException("Test run not found: " + runId));
@@ -223,66 +190,96 @@ public class TestRunService {
     }
 
     @Transactional
-    public void closeRun(
+    public RunExecutionCommand prepareTestCaseReverify(
             AuthenticatedUser actor,
             Long runId,
-            CloseRunRequest request,
-            int openFailedCases
+            Long testCaseId,
+            String callbackBaseUrl
     ) {
         TestRun run = testRunRepository.findById(runId)
                 .orElseThrow(() -> new NotFoundException("Test run not found: " + runId));
         if (run.getRunType() != RunType.INITIAL) {
-            throw new BadRequestException("Only parent analysis runs can be marked fixed and closed");
+            throw new BadRequestException("Per-case re-verify can only be triggered from a parent INITIAL run");
         }
-        if (run.getStatus() == RunStatus.CLOSED) {
-            return;
-        }
-        if (run.getStatus() != RunStatus.COMPLETED
-                && run.getStatus() != RunStatus.REPORT_READY
-                && run.getStatus() != RunStatus.RCA_PENDING) {
-            throw new BadRequestException("Cannot close run in status " + run.getStatus());
-        }
-        String note = request != null && request.note() != null && !request.note().isBlank()
-                ? request.note().trim()
-                : null;
-        if (openFailedCases > 0 && note == null) {
-            throw new BadRequestException(
-                    openFailedCases + " failed test(s) still need fix verification. Verify all fixes or provide a closing note."
-            );
+        if (run.getStatus() == RunStatus.QUEUED
+                || run.getStatus() == RunStatus.ANALYZING
+                || run.getStatus() == RunStatus.AWAITING_SELECTION
+                || run.getStatus() == RunStatus.RUNNING
+                || run.getStatus() == RunStatus.FIXING) {
+            throw new BadRequestException("Wait for active run execution/analysis to finish before re-verifying");
         }
 
-        User closer = userRepository.findById(actor.id()).orElse(null);
-        String closerName = closer != null ? closer.getName() : actor.email();
-
-        run.setStatus(RunStatus.CLOSED);
-        run.setClosedByUserId(actor.id());
-        run.setClosedAt(Instant.now());
-        run.setCloseNote(note);
-        testRunRepository.save(run);
-
-        String message = openFailedCases == 0
-                ? "All issues verified fixed & run closed by " + closerName
-                : "Run closed with " + openFailedCases + " open failure(s) by " + closerName + " — Note: " + note;
-        runEventRepository.save(new RunEvent(runId, "QA_CLOSED", "DONE", message));
-    }
-
-    @Transactional
-    public void reopenRun(AuthenticatedUser actor, Long runId, boolean hasPendingRca) {
-        TestRun run = testRunRepository.findById(runId)
-                .orElseThrow(() -> new NotFoundException("Test run not found: " + runId));
-        if (run.getStatus() != RunStatus.CLOSED) {
-            throw new BadRequestException("Only CLOSED runs can be re-opened");
+        TestCase sourceCase = testCaseRepository.findById(testCaseId)
+                .orElseThrow(() -> new NotFoundException("Test case not found: " + testCaseId));
+        if (!sourceCase.getRunId().equals(runId)) {
+            throw new NotFoundException("Test case " + testCaseId + " does not belong to run " + runId);
         }
+
+        Project project = projectRepository.findById(run.getProjectId())
+                .orElseThrow(() -> new NotFoundException("Project not found: " + run.getProjectId()));
         User actorUser = userRepository.findById(actor.id()).orElse(null);
         String actorName = actorUser != null ? actorUser.getName() : actor.email();
 
-        run.setStatus(hasPendingRca ? RunStatus.RCA_PENDING : RunStatus.COMPLETED);
-        run.setClosedByUserId(null);
-        run.setClosedAt(null);
-        run.setCloseNote(null);
-        testRunRepository.save(run);
+        String rawToken = callbackTokenService.generateRawToken();
+        TestRun reverify = new TestRun();
+        reverify.setProjectId(run.getProjectId());
+        reverify.setJiraId(run.getJiraId());
+        reverify.setJiraTitle(run.getJiraTitle());
+        reverify.setJiraDescription(run.getJiraDescription());
+        reverify.setJiraAssigneeEmail(run.getJiraAssigneeEmail());
+        reverify.setLocalRepoPath(run.getLocalRepoPath());
+        reverify.setRunType(RunType.REVERIFY);
+        reverify.setParentRunId(run.getId());
+        reverify.setStatus(RunStatus.RUNNING);
+        reverify.setCallbackTokenHash(callbackTokenService.hashToken(rawToken));
+        reverify.setTriggeredBy(actor.id());
+        reverify.setTotalCount(1);
+        TestRun savedReverify = testRunRepository.save(reverify);
 
-        runEventRepository.save(new RunEvent(runId, "QA_REOPENED", "DONE", "Run re-opened by " + actorName));
+        testCaseRepository.save(cloneCaseForReverify(sourceCase, savedReverify.getId()));
+
+        runEventRepository.save(new RunEvent(
+                runId,
+                "REVERIFY_TRIGGERED",
+                "IN_PROGRESS",
+                actorName + " triggered re-verify #" + savedReverify.getId() + " for " + sourceCase.getCode()
+        ));
+        runEventRepository.save(new RunEvent(
+                savedReverify.getId(),
+                "REVERIFY_CREATED",
+                "IN_PROGRESS",
+                "Targeted re-verification of " + sourceCase.getCode() + " started by " + actorName
+        ));
+
+        return new RunExecutionCommand(
+                savedReverify.getId(),
+                savedReverify.getJiraId(),
+                savedReverify.getJiraTitle(),
+                savedReverify.getLocalRepoPath(),
+                project.getAppBaseUrl(),
+                callbackBaseUrl,
+                rawToken,
+                List.of(new SelectedTestItem(
+                        sourceCase.getCode(),
+                        sourceCase.getCategory(),
+                        sourceCase.getTitle(),
+                        sourceCase.getExpectedResult()
+                ))
+        );
+    }
+
+    private TestCase cloneCaseForReverify(TestCase src, Long reverifyRunId) {
+        TestCase copy = new TestCase();
+        copy.setRunId(reverifyRunId);
+        copy.setCode(src.getCode());
+        copy.setCategory(src.getCategory());
+        copy.setTitle(src.getTitle());
+        copy.setPreconditions(src.getPreconditions());
+        copy.setStepsJson(src.getStepsJson());
+        copy.setExpectedResult(src.getExpectedResult());
+        copy.setSelected(true);
+        copy.setStatus(TestCaseStatus.PENDING);
+        return copy;
     }
 
     private void validateDirectory(String repoPath) {

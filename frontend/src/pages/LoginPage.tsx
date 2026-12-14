@@ -4,21 +4,14 @@ import { Lock, ShieldCheck, Sparkles, Terminal } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 
 const DEV_ACCOUNTS = [
+  { label: 'Developer', email: 'user@local', role: 'USER' },
   { label: 'System Admin', email: 'admin@local', role: 'ADMIN' },
-  { label: 'QA Manager', email: 'qa.mgr@local', role: 'MANAGER · QA' },
-  { label: 'UI Manager', email: 'ui.mgr@local', role: 'MANAGER · UI' },
-  { label: 'DEV Manager', email: 'dev.mgr@local', role: 'MANAGER · DEV' },
-  { label: 'Security Manager', email: 'sec.mgr@local', role: 'MANAGER · SEC' },
-  { label: 'QA Tester', email: 'qa@local', role: 'QA_TESTER' },
-  { label: 'UI Developer', email: 'ui.dev@local', role: 'UI_DEVELOPER' },
-  { label: 'Backend Dev', email: 'be.dev@local', role: 'BACKEND_DEV' },
-  { label: 'Security Eng', email: 'sec.eng@local', role: 'SECURITY_ENG' },
 ];
 
 export function LoginPage() {
   const { login } = useAuth();
   const navigate = useNavigate();
-  const [email, setEmail] = useState('qa@local');
+  const [email, setEmail] = useState('user@local');
   const [password, setPassword] = useState('Password123!');
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -43,7 +36,7 @@ export function LoginPage() {
 
   return (
     <div className="min-h-screen grid lg:grid-cols-2 bg-slate-950">
-      {/* Left Enterprise Brand Panel */}
+      {/* Left Brand Panel */}
       <div className="hidden lg:flex flex-col justify-between p-12 bg-gradient-to-br from-slate-950 via-slate-900 to-indigo-950 text-white border-r border-slate-800">
         <div className="flex items-center gap-3">
           <div className="h-10 w-10 rounded-xl bg-indigo-600 flex items-center justify-center shadow-lg shadow-indigo-500/20">
@@ -51,7 +44,7 @@ export function LoginPage() {
           </div>
           <div>
             <div className="text-lg font-semibold tracking-tight">AI-App-Analyzer</div>
-            <div className="text-xs text-slate-400">Enterprise QA Automation &amp; RCA Platform</div>
+            <div className="text-xs text-slate-400">AI Bug Finder, RCA &amp; Local Fix Workbench</div>
           </div>
         </div>
 
@@ -65,7 +58,7 @@ export function LoginPage() {
           </h1>
           <p className="text-sm text-slate-300 leading-relaxed">
             Generate source-grounded Backend, Frontend, and Security tests, inspect live execution progress and failure
-            videos, and govern code fixes through role-based Engineer approval with zero autonomous Git commits.
+            videos, generate RCA for failed checks, and apply local fixes with instant re-verification.
           </p>
 
           <div className="grid grid-cols-3 gap-4 pt-4 border-t border-slate-800/80">
@@ -74,8 +67,8 @@ export function LoginPage() {
               <div className="text-sm font-semibold mt-0.5">BE · UI · Security</div>
             </div>
             <div>
-              <div className="text-xs text-slate-400">Governance</div>
-              <div className="text-sm font-semibold mt-0.5">3-Tier RBAC</div>
+              <div className="text-xs text-slate-400">Access Model</div>
+              <div className="text-sm font-semibold mt-0.5">Admin &amp; User</div>
             </div>
             <div>
               <div className="text-xs text-slate-400">Git Safety</div>
@@ -100,7 +93,7 @@ export function LoginPage() {
               </div>
               <h2 className="text-xl font-semibold text-slate-900">Sign in to your workspace</h2>
               <p className="text-sm text-slate-500 mt-1">
-                Authenticate with your assigned discipline role account.
+                Sign in to configure Jira, run tests, generate RCA, and apply fixes.
               </p>
             </div>
 
@@ -121,7 +114,7 @@ export function LoginPage() {
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   className="w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 focus:border-indigo-600 focus:outline-none focus:ring-2 focus:ring-indigo-600/20"
-                  placeholder="qa@local"
+                  placeholder="user@local"
                 />
               </div>
               <div>
@@ -156,7 +149,7 @@ export function LoginPage() {
               </span>
               <span className="text-[11px] font-mono text-slate-400">H2 Dev Profile</span>
             </div>
-            <div className="grid grid-cols-3 gap-1.5">
+            <div className="grid grid-cols-2 gap-2">
               {DEV_ACCOUNTS.map((acc) => (
                 <button
                   key={acc.email}
@@ -164,11 +157,12 @@ export function LoginPage() {
                   onClick={() => {
                     setEmail(acc.email);
                     setPassword('Password123!');
+                    setError(null);
                   }}
-                  className="text-left rounded-md border border-slate-200 bg-slate-50 hover:bg-indigo-50 hover:border-indigo-200 px-2 py-1.5 transition-colors cursor-pointer"
+                  className="text-left rounded-lg border border-slate-200 px-3 py-2 hover:border-indigo-300 hover:bg-indigo-50/40 transition-colors cursor-pointer"
                 >
-                  <div className="text-[11px] font-semibold text-slate-800 truncate">{acc.label}</div>
-                  <div className="text-[10px] font-mono text-slate-500 truncate">{acc.role}</div>
+                  <div className="text-xs font-semibold text-slate-800">{acc.label}</div>
+                  <div className="text-[10px] font-mono text-slate-500 truncate">{acc.role} · {acc.email}</div>
                 </button>
               ))}
             </div>

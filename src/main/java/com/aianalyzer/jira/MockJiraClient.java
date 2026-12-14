@@ -12,12 +12,12 @@ public class MockJiraClient implements JiraClient {
                     "User Login & JWT Session Validation",
                     """
                     Acceptance Criteria:
-                    1. Valid credentials return HTTP 200 with JWT token and user role/department.
+                    1. Valid credentials return HTTP 200 with JWT token and user role.
                     2. Invalid password returns HTTP 401 with generic error message.
                     3. Protected endpoints reject missing/expired tokens with HTTP 401.
                     4. UI displays inline validation errors on empty email or password.
                     """,
-                    "ui.dev@local"
+                    "user@local"
             ),
             "DEMO-102", new JiraIssuePayload(
                     "DEMO-102",
@@ -29,19 +29,19 @@ public class MockJiraClient implements JiraClient {
                     3. UI checkout button disables during submission and shows order confirmation.
                     4. Unauthenticated checkout requests must return HTTP 401.
                     """,
-                    "be.dev@local"
+                    "user@local"
             ),
             "DEMO-103", new JiraIssuePayload(
                     "DEMO-103",
-                    "Department RBAC Enforcement on Team Management",
+                    "Admin User Management RBAC Enforcement",
                     """
                     Acceptance Criteria:
-                    1. Only ADMIN can create or modify Discipline Managers.
-                    2. A Manager can only view and modify team members in their own department.
-                    3. Cross-department modification returns HTTP 403 Forbidden.
-                    4. Security headers and token checks are enforced across all /api/manager/** routes.
+                    1. Only ADMIN can list, create, or update users on /api/admin/users.
+                    2. Standard USER accounts receive HTTP 403 Forbidden on /api/admin/users/**.
+                    3. Deactivated user accounts cannot sign in via /api/auth/login.
+                    4. Security headers and JWT checks are enforced across all protected routes.
                     """,
-                    "sec.eng@local"
+                    "admin@local"
             )
     );
 

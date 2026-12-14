@@ -47,10 +47,10 @@ public class AuthService {
     }
 
     public UserProfile toProfile(AuthenticatedUser user) {
-        return new UserProfile(user.id(), user.name(), user.email(), user.role(), user.department());
+        return new UserProfile(user.id(), user.name(), user.email(), user.role());
     }
 
     private UserProfile toProfile(User user) {
-        return new UserProfile(user.getId(), user.getName(), user.getEmail(), user.getRole(), user.getDepartment());
+        return new UserProfile(user.getId(), user.getName(), user.getEmail(), user.getRole());
     }
 }

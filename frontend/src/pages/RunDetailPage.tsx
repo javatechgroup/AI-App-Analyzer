@@ -19,38 +19,37 @@ import {
   PinOff,
   Play,
   Radio,
-  RotateCcw,
   RotateCw,
   SearchCheck,
   Server,
   Shield,
   Sparkles,
-  UserPlus,
   Video,
   XCircle,
 } from 'lucide-react';
 import { api } from '../lib/api';
-import { useAuth } from '../context/AuthContext';
 import { useRunStream } from '../hooks/useRunStream';
 import type {
-  RcaPlanRecord,
   RunDetailRecord,
   TestCaseRecord,
   TestCaseStatus,
   TestCategory,
-  UserRecord,
 } from '../types/api';
-import { DepartmentBadge, RunStatusBadge, getFixProgressMeta } from '../components/Badge';
+import { RunStatusBadge, getFixProgressMeta } from '../components/Badge';
 import { EvidenceModal } from '../components/EvidenceModal';
 import { LivePipelineTracker } from '../components/LivePipelineTracker';
 import { RcaPanel, RcaPlanCard } from '../components/RcaPanel';
 import { AttemptsTable } from '../components/AttemptsTable';
 import { ReverifyTable } from '../components/ReverifyTable';
+import { ActivityTimeline } from '../components/ActivityTimeline';
 
 type CategoryFilter = 'ALL' | 'FAILED' | TestCategory;
-type WorkspaceTab = 'TESTS' | 'RCA' | 'JIRA' | 'REVERIFY' | 'ATTEMPTS';
+type WorkspaceTab = 'TESTS' | 'RCA' | 'JIRA' | 'REVERIFY' | 'ATTEMPTS' | 'ACTIVITY';
 
-function TestStatusIcon({ status }: { status: TestCaseStatus }) {
+function TestStatusIcon({ status, resolved }: { status: TestCaseStatus; resolved?: boolean }) {
+  if (status === 'FAILED' && resolved) {
+    return <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />;
+  }
   switch (status) {
     case 'PASSED':
       return <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />;
@@ -93,12 +92,10 @@ export function RunDetailPage() {
   const { runId } = useParams();
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
-  const { user } = useAuth();
   const numericRunId = runId ? Number(runId) : undefined;
+
   const [run, setRun] = useState<RunDetailRecord | null>(null);
   const [parentRun, setParentRun] = useState<RunDetailRecord | null>(null);
-  const [assignableUsers, setAssignableUsers] = useState<UserRecord[]>([]);
-  const [assigneeSelection, setAssigneeSelection] = useState<string>('');
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
   const [selectedRcaCaseIds, setSelectedRcaCaseIds] = useState<Set<number>>(new Set());
   const rcaCaseInitRunIdRef = useRef<number | null>(null);
@@ -114,8 +111,7 @@ export function RunDetailPage() {
   } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  const [closePromptOpen, setClosePromptOpen] = useState(false);
-  const [closeNote, setCloseNote] = useState('');
+  const [reverifyingCaseIds, setReverifyingCaseIds] = useState<Set<number>>(new Set());
 
   const loadRun = useCallback(() => {
     if (!numericRunId) return;
@@ -131,7 +127,6 @@ export function RunDetailPage() {
         if (data.status !== 'ANALYZING') {
           setPendingRcaCaseIds(new Set());
         }
-        setAssigneeSelection(data.assignedToUserId ? String(data.assignedToUserId) : '');
         if (data.parentRunId) {
           api.getRun(data.parentRunId).then(setParentRun).catch(() => setParentRun(null));
         } else {
@@ -143,14 +138,7 @@ export function RunDetailPage() {
 
   useEffect(() => {
     loadRun();
-    api.listAssignableUsers().then(setAssignableUsers).catch(() => setAssignableUsers([]));
   }, [loadRun]);
-
-  const isEngineer =
-    user?.role === 'UI_DEVELOPER' ||
-    user?.role === 'BACKEND_DEVELOPER' ||
-    user?.role === 'SECURITY_ENGINEER';
-  const canRerunFullSuite = user?.role === 'QA_TESTER' || user?.role === 'MANAGER';
 
   useEffect(() => {
     if (!run || autoTabbedRunId === run.id) return;
@@ -159,18 +147,28 @@ export function RunDetailPage() {
       setWorkspaceTab('REVERIFY');
     } else if (requestedTab === 'ATTEMPTS' && run.attemptCount > 1) {
       setWorkspaceTab('ATTEMPTS');
-    } else if (isEngineer && run.runType !== 'REVERIFY' && run.rcaPlans.length > 0) {
-      setWorkspaceTab('RCA');
     } else {
       setWorkspaceTab('TESTS');
     }
     setAutoTabbedRunId(run.id);
-  }, [run, isEngineer, autoTabbedRunId, searchParams]);
+  }, [run, autoTabbedRunId, searchParams]);
 
   const isStreamActive = Boolean(
     run && ['QUEUED', 'ANALYZING', 'AWAITING_SELECTION', 'RUNNING', 'FIXING'].includes(run.status)
   );
   const sseConnected = useRunStream(numericRunId, isStreamActive, loadRun);
+
+  const hasActiveCaseReverify = Boolean(
+    run?.testCases.some((tc) => tc.reverifyStatus === 'PENDING' || tc.reverifyStatus === 'RUNNING')
+  );
+
+  useEffect(() => {
+    if (!hasActiveCaseReverify) return;
+    const timer = window.setInterval(() => {
+      loadRun();
+    }, 1500);
+    return () => window.clearInterval(timer);
+  }, [hasActiveCaseReverify, loadRun]);
 
   if (error) {
     return (
@@ -196,10 +194,14 @@ export function RunDetailPage() {
 
   const failedCaseCount = run.testCases.filter((tc) => tc.status === 'FAILED').length;
   const canTriageFailed =
-    !isEngineer &&
-    user?.role !== 'ADMIN' &&
-    ['REPORT_READY', 'RCA_PENDING', 'COMPLETED'].includes(run.status) &&
-    failedCaseCount > 0;
+    ['REPORT_READY', 'RCA_PENDING', 'COMPLETED'].includes(run.status) && failedCaseCount > 0;
+  const canModifySelection = run.status === 'AWAITING_SELECTION';
+  const hasReport =
+    ['REPORT_READY', 'COMPLETED', 'RCA_PENDING'].includes(run.status) || Boolean(run.aiSummary);
+  const canRequestRca =
+    ['REPORT_READY', 'RCA_PENDING', 'COMPLETED'].includes(run.status) && run.testCases.length > 0;
+  const openFailedCases = run.fixRollup?.openFailedCases ?? run.failedCount;
+  const fixProgress = getFixProgressMeta(run.status, run.failedCount, run.totalCount, run.fixRollup);
 
   const toggleRcaCase = (id: number) => {
     setSelectedRcaCaseIds((prev) => {
@@ -255,8 +257,7 @@ export function RunDetailPage() {
     try {
       const updated = await api.updateTestSelection(numericRunId, Array.from(selectedIds));
       if (executeAfterSave) {
-        const executed = await api.executeSelectedTests(numericRunId);
-        setRun(executed);
+        setRun(await api.executeSelectedTests(numericRunId));
       } else {
         setRun(updated);
       }
@@ -266,18 +267,6 @@ export function RunDetailPage() {
       setSaving(false);
     }
   };
-
-  const canModifySelection = run.status === 'AWAITING_SELECTION';
-  const hasReport = ['REPORT_READY', 'COMPLETED', 'RCA_PENDING', 'CLOSED'].includes(run.status) || Boolean(run.aiSummary);
-  const hasPendingAssignedPlan = run.rcaPlans.some(
-    (p) => p.approvalStatus === 'PENDING' && (!isEngineer || p.assignedToUserId === user?.id)
-  );
-  const canRequestRca =
-    user?.role !== 'ADMIN' &&
-    ['REPORT_READY', 'RCA_PENDING', 'COMPLETED'].includes(run.status) &&
-    run.testCases.length > 0 &&
-    (!isEngineer || (run.runType !== 'REVERIFY' && hasPendingAssignedPlan));
-  const timelineNewestFirst = [...run.events].reverse();
 
   const handleTogglePin = async () => {
     if (!numericRunId) return;
@@ -289,32 +278,13 @@ export function RunDetailPage() {
     }
   };
 
-  const handleAssign = async () => {
-    if (!numericRunId) return;
-    setSaving(true);
-    setError(null);
-    try {
-      const uid = assigneeSelection ? Number(assigneeSelection) : null;
-      const picked = assignableUsers.find((u) => u.id === uid);
-      const updated = await api.assignRun(numericRunId, {
-        assignedToUserId: uid,
-        assignedDepartment: picked ? picked.department : run.assignedDepartment,
-      });
-      setRun(updated);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to assign run');
-    } finally {
-      setSaving(false);
-    }
-  };
-
   const handleRequestRca = async (extraGuidance: string, testCaseIds?: number[]) => {
     if (!numericRunId) return;
     setSaving(true);
     setError(null);
     if (testCaseIds && testCaseIds.length > 0) {
       setPendingRcaCaseIds(new Set(testCaseIds));
-    } else if (run) {
+    } else {
       setPendingRcaCaseIds(new Set(run.testCases.filter((tc) => tc.status === 'FAILED').map((tc) => tc.id)));
     }
     try {
@@ -327,38 +297,14 @@ export function RunDetailPage() {
     }
   };
 
-  const handleAssignTestCase = async (
-    tc: TestCaseRecord,
-    assignedToUserId: number | null
-  ) => {
-    if (!numericRunId) return;
-    setSaving(true);
-    setError(null);
-    try {
-      const picked = assignableUsers.find((u) => u.id === assignedToUserId);
-      const fallbackDept =
-        tc.category === 'FRONTEND' ? 'UI' : tc.category === 'SECURITY' ? 'SECURITY' : 'DEV';
-      setRun(
-        await api.assignTestCase(numericRunId, tc.id, {
-          assignedToUserId,
-          assignedDepartment: picked ? picked.department : fallbackDept,
-        })
-      );
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to assign test case');
-    } finally {
-      setSaving(false);
-    }
-  };
-
   const handleApprovePlan = async (planId: number) => {
     setSaving(true);
     setError(null);
     try {
-      const reverifyRun = await api.approveRcaPlan(planId);
-      navigate(`/runs/${reverifyRun.id}`);
+      await api.approveRcaPlan(planId);
+      setRun(await api.getRun(run.id));
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to approve resolution plan');
+      setError(err instanceof Error ? err.message : 'Unable to apply resolution plan');
     } finally {
       setSaving(false);
     }
@@ -376,38 +322,7 @@ export function RunDetailPage() {
     }
   };
 
-  const handleAssignRcaPlan = async (
-    planId: number,
-    assignedToUserId: number | null,
-    assignedDepartment?: RcaPlanRecord['assignedDepartment']
-  ) => {
-    if (!numericRunId) return;
-    setSaving(true);
-    setError(null);
-    try {
-      setRun(await api.assignRcaPlan(numericRunId, planId, { assignedToUserId, assignedDepartment }));
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to assign bug plan');
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const handleAutoAssignRca = async () => {
-    if (!numericRunId) return;
-    setSaving(true);
-    setError(null);
-    try {
-      setRun(await api.autoAssignRcaPlans(numericRunId));
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to auto-route bugs');
-    } finally {
-      setSaving(false);
-    }
-  };
-
   const handleRerunFullSuite = async () => {
-    if (!run) return;
     setSaving(true);
     setError(null);
     try {
@@ -420,50 +335,40 @@ export function RunDetailPage() {
       });
       navigate(`/runs/${created.id}`);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to start full re-verification run');
+      setError(err instanceof Error ? err.message : 'Unable to start re-run');
     } finally {
       setSaving(false);
     }
   };
 
-  const openFailedCases = run.fixRollup?.openFailedCases ?? run.failedCount;
-  const fixProgress = getFixProgressMeta(run.status, run.failedCount, run.totalCount, run.fixRollup);
-  const canCloseRun =
-    canRerunFullSuite &&
-    run.runType === 'INITIAL' &&
-    ['COMPLETED', 'REPORT_READY', 'RCA_PENDING'].includes(run.status);
-
-  const handleCloseRun = async (note?: string) => {
-    if (!run) return;
-    if (openFailedCases > 0 && (!note || !note.trim())) {
-      setClosePromptOpen(true);
-      return;
-    }
-    setSaving(true);
+  const handleReverifyTestCase = async (testCaseId: number) => {
+    setReverifyingCaseIds((prev) => new Set(prev).add(testCaseId));
     setError(null);
     try {
-      const updated = await api.closeRun(run.id, note);
-      setRun(updated);
-      setClosePromptOpen(false);
-      setCloseNote('');
+      setRun(await api.reverifyTestCase(run.id, testCaseId));
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to close run');
+      setError(err instanceof Error ? err.message : 'Unable to start targeted re-verify');
     } finally {
-      setSaving(false);
+      setReverifyingCaseIds((prev) => {
+        const next = new Set(prev);
+        next.delete(testCaseId);
+        return next;
+      });
     }
   };
 
-  const handleReopenRun = async () => {
-    if (!run) return;
-    setSaving(true);
-    setError(null);
-    try {
-      setRun(await api.reopenRun(run.id));
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to re-open run');
-    } finally {
-      setSaving(false);
-    }
+  const openReverifyEvidence = (tc: TestCaseRecord, kind: 'screenshot' | 'video' | 'log') => {
+    setEvidenceTarget({
+      tc: {
+        ...tc,
+        title: `${tc.title} (Re-verify #${tc.reverifyRunId})`,
+        screenshotPath: tc.reverifyScreenshotPath,
+        videoPath: tc.reverifyVideoPath,
+        logPath: tc.reverifyLogPath,
+        errorMessage: tc.reverifyErrorMessage,
+      },
+      kind,
+    });
   };
 
   return (
@@ -485,12 +390,17 @@ export function RunDetailPage() {
             </span>
             <h1 className="text-lg font-semibold text-slate-900 truncate">{run.jiraTitle}</h1>
             <RunStatusBadge status={run.status} />
-            {run.assignedDepartment && <DepartmentBadge department={run.assignedDepartment} />}
           </div>
           <div className="text-xs text-slate-500 flex items-center gap-2 flex-wrap">
             <span>Run #{run.id}</span>
             <span>·</span>
             <span>{run.projectName}</span>
+            {run.triggeredByName && (
+              <>
+                <span>·</span>
+                <span>by {run.triggeredByName}</span>
+              </>
+            )}
             <span>·</span>
             <span className="inline-flex items-center gap-1 font-mono">
               <FolderGit2 className="h-3.5 w-3.5" />
@@ -500,33 +410,7 @@ export function RunDetailPage() {
         </div>
 
         <div className="flex items-center gap-2 self-start sm:self-center shrink-0 flex-wrap">
-          {canCloseRun && (
-            <button
-              type="button"
-              disabled={saving}
-              onClick={() => handleCloseRun()}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1 text-xs font-semibold cursor-pointer disabled:opacity-60 ${
-                openFailedCases === 0
-                  ? 'bg-emerald-600 text-white hover:bg-emerald-700'
-                  : 'border border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
-              }`}
-            >
-              <CheckCircle2 className="h-3.5 w-3.5" />
-              Mark Fixed &amp; Close
-            </button>
-          )}
-          {canRerunFullSuite && run.runType === 'INITIAL' && run.status === 'CLOSED' && (
-            <button
-              type="button"
-              disabled={saving}
-              onClick={handleReopenRun}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60 cursor-pointer"
-            >
-              <RotateCcw className="h-3.5 w-3.5" />
-              Re-open
-            </button>
-          )}
-          {canRerunFullSuite && ['COMPLETED', 'REPORT_READY', 'RCA_PENDING', 'CLOSED'].includes(run.status) && (
+          {['COMPLETED', 'REPORT_READY', 'RCA_PENDING'].includes(run.status) && (
             <button
               type="button"
               disabled={saving}
@@ -573,110 +457,40 @@ export function RunDetailPage() {
         </div>
       </div>
 
-      {/* QA Resolution & Closure Banner */}
-      {run.runType === 'INITIAL' && run.status === 'CLOSED' && (
-        <div className="rounded-xl border border-emerald-300 bg-emerald-50 px-4 py-2.5 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2 text-xs text-emerald-950">
-            <CheckCircle2 className="h-4 w-4 text-emerald-700 shrink-0" />
-            <div>
-              <span className="font-semibold">All Issues Fixed &amp; Run Closed</span>
-              {run.closedByName && (
-                <span className="text-emerald-800 ml-1.5">
-                  · Signed off by {run.closedByName}
-                  {run.closedAt ? ` on ${new Date(run.closedAt).toLocaleString()}` : ''}
-                </span>
-              )}
-              {run.closeNote && (
-                <span className="text-emerald-900 ml-1.5">— Note: &ldquo;{run.closeNote}&rdquo;</span>
-              )}
-            </div>
+      {/* Fix Progress Strip when run has failures */}
+      {run.runType === 'INITIAL' && fixProgress.tone !== 'none' && run.failedCount > 0 && (
+        <div
+          className={`rounded-xl border px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 ${
+            fixProgress.tone === 'ready'
+              ? 'border-emerald-200 bg-emerald-50/80 text-emerald-900'
+              : fixProgress.tone === 'partial'
+                ? 'border-amber-200 bg-amber-50/80 text-amber-900'
+                : 'border-rose-200 bg-rose-50/80 text-rose-900'
+          }`}
+        >
+          <div className="flex items-center gap-2 text-xs font-medium">
+            {fixProgress.tone === 'ready' ? (
+              <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
+            ) : (
+              <AlertCircle className="h-4 w-4 text-amber-600 shrink-0" />
+            )}
+            <span>
+              {fixProgress.tone === 'ready'
+                ? `All ${run.fixRollup?.fixedFailedCases ?? run.failedCount}/${run.failedCount} failed test(s) verified fixed.`
+                : `${run.fixRollup?.fixedFailedCases ?? 0} of ${run.failedCount} failed test(s) verified fixed · ${openFailedCases} still open.`}
+            </span>
           </div>
-          {canRerunFullSuite && (
+          {canRequestRca && run.rcaPlans.length === 0 && (
             <button
               type="button"
               disabled={saving}
-              onClick={handleReopenRun}
-              className="inline-flex items-center gap-1 rounded-md border border-emerald-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100 cursor-pointer"
+              onClick={() => handleRequestRca('')}
+              className="inline-flex items-center gap-1.5 rounded-md bg-slate-900 px-3 py-1 text-xs font-semibold text-white hover:bg-slate-800 cursor-pointer"
             >
-              <RotateCcw className="h-3 w-3" />
-              Re-open Run
+              <SearchCheck className="h-3.5 w-3.5" />
+              Generate RCA for Failed Cases
             </button>
           )}
-        </div>
-      )}
-
-      {run.runType === 'INITIAL' &&
-        run.status !== 'CLOSED' &&
-        fixProgress.tone !== 'none' &&
-        (run.failedCount > 0 || fixProgress.readyToClose) && (
-          <div
-            className={`rounded-xl border px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 ${
-              fixProgress.readyToClose
-                ? 'border-emerald-200 bg-emerald-50/80 text-emerald-900'
-                : fixProgress.tone === 'partial'
-                  ? 'border-amber-200 bg-amber-50/80 text-amber-900'
-                  : 'border-rose-200 bg-rose-50/80 text-rose-900'
-            }`}
-          >
-            <div className="flex items-center gap-2 text-xs font-medium">
-              {fixProgress.readyToClose ? (
-                <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
-              ) : (
-                <AlertCircle className="h-4 w-4 text-amber-600 shrink-0" />
-              )}
-              <span>
-                {fixProgress.readyToClose
-                  ? run.failedCount > 0
-                    ? `All ${run.fixRollup?.fixedFailedCases ?? run.failedCount}/${run.failedCount} failed issue(s) verified fixed — ready for QA sign-off.`
-                    : `All ${run.passedCount} test(s) passed with 0 failures — ready for QA sign-off.`
-                  : `${run.fixRollup?.fixedFailedCases ?? 0} of ${run.failedCount} failed test(s) verified fixed · ${openFailedCases} still open.`}
-              </span>
-            </div>
-            {canCloseRun && fixProgress.readyToClose && (
-              <button
-                type="button"
-                disabled={saving}
-                onClick={() => handleCloseRun()}
-                className="inline-flex items-center gap-1.5 rounded-md bg-emerald-600 px-3 py-1 text-xs font-semibold text-white hover:bg-emerald-700 cursor-pointer"
-              >
-                <CheckCircle2 className="h-3.5 w-3.5" />
-                Mark Fixed &amp; Close
-              </button>
-            )}
-          </div>
-        )}
-
-      {closePromptOpen && (
-        <div className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 space-y-2">
-          <div className="text-xs font-semibold text-amber-950">
-            {openFailedCases} failed test(s) have not passed re-verification yet. Verify fixes first, or enter a QA closing note to close anyway:
-          </div>
-          <div className="flex flex-wrap gap-2">
-            <input
-              value={closeNote}
-              onChange={(e) => setCloseNote(e.target.value)}
-              placeholder="Closing note (e.g., Remaining failure deferred to next sprint / known issue)..."
-              className="flex-1 min-w-[240px] rounded-lg border border-amber-300 bg-white px-3 py-1.5 text-xs focus:border-indigo-600 focus:outline-none"
-            />
-            <button
-              type="button"
-              disabled={!closeNote.trim() || saving}
-              onClick={() => handleCloseRun(closeNote)}
-              className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-60 cursor-pointer"
-            >
-              Confirm Close with Note
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setClosePromptOpen(false);
-                setCloseNote('');
-              }}
-              className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
-            >
-              Cancel
-            </button>
-          </div>
         </div>
       )}
 
@@ -694,23 +508,15 @@ export function RunDetailPage() {
                 ):
               </span>{' '}
               Before {parentRun.passedCount}P / {parentRun.failedCount}F → After {run.passedCount}P / {run.failedCount}F
-              {run.assignedToName && (
-                <span className="ml-2 font-medium text-emerald-800">
-                  · Fixed by {run.assignedToName}
-                  {run.assignedToEmail ? ` (${run.assignedToEmail})` : ''}
-                </span>
-              )}
             </div>
           </div>
           <div className="flex items-center gap-2">
-            {canRerunFullSuite && (
-              <Link
-                to={`/runs/${parentRun.id}?tab=REVERIFY`}
-                className="rounded-md border border-emerald-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-50"
-              >
-                All Fixes on #{parentRun.id}
-              </Link>
-            )}
+            <Link
+              to={`/runs/${parentRun.id}`}
+              className="rounded-md border border-emerald-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-50"
+            >
+              Back to Run #{parentRun.id}
+            </Link>
             <span className="text-[11px] font-mono font-semibold text-emerald-800 bg-white px-2 py-0.5 rounded border border-emerald-200">
               REVERIFY
             </span>
@@ -718,10 +524,10 @@ export function RunDetailPage() {
         </div>
       )}
 
-      {/* 5-Stage Pipeline Stepper + Live Subagent Swimlanes */}
-      <LivePipelineTracker run={run} />
+      {/* 5-Stage Pipeline Stepper + Current Activity */}
+      <LivePipelineTracker run={run} onOpenActivity={() => setWorkspaceTab('ACTIVITY')} />
 
-      {/* Compact AI Manager Executive Summary */}
+      {/* Compact AI Summary */}
       {hasReport && run.aiSummary && (
         <div className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 shadow-2xs">
           <div className="flex items-center gap-2 min-w-0 flex-1">
@@ -744,12 +550,11 @@ export function RunDetailPage() {
         </div>
       )}
 
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-        {/* Left Workspace Column with Tabs */}
-        <div className="lg:col-span-8 space-y-3">
-          {/* Workspace Sub-Navigation Tabs */}
-          <div className="flex items-center justify-between border-b border-slate-200 bg-white rounded-t-xl px-4 pt-2">
-            <div className="flex items-center gap-1">
+      {/* Full-Width Workspace Column with Tabs */}
+      <div className="space-y-3">
+        {/* Workspace Sub-Navigation Tabs */}
+        <div className="flex items-center justify-between border-b border-slate-200 bg-white rounded-t-xl px-4 pt-2 gap-2 flex-wrap">
+          <div className="flex items-center gap-1 flex-wrap">
               <button
                 type="button"
                 onClick={() => setWorkspaceTab('TESTS')}
@@ -820,6 +625,22 @@ export function RunDetailPage() {
                   </span>
                 </button>
               )}
+              <button
+                type="button"
+                onClick={() => setWorkspaceTab('ACTIVITY')}
+                className={`px-3 py-2 text-xs font-semibold border-b-2 transition-colors cursor-pointer inline-flex items-center gap-1.5 ${
+                  workspaceTab === 'ACTIVITY'
+                    ? 'border-indigo-600 text-indigo-700'
+                    : 'border-transparent text-slate-500 hover:text-slate-800'
+                }`}
+              >
+                Activity
+                {run.events.length > 0 && (
+                  <span className="rounded-full bg-slate-100 text-slate-700 px-1.5 py-0.5 text-[10px] font-mono">
+                    {run.events.length}
+                  </span>
+                )}
+              </button>
             </div>
 
             {workspaceTab === 'TESTS' && canModifySelection && (
@@ -845,7 +666,7 @@ export function RunDetailPage() {
             )}
           </div>
 
-          {/* Tab 1: Compact Horizontal Test Rows */}
+          {/* Tab 1: Compact Test Rows */}
           {workspaceTab === 'TESTS' && (
             <div className="rounded-b-xl bg-white border border-t-0 border-slate-200 overflow-hidden -mt-3">
               <div className="px-4 py-2 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
@@ -930,6 +751,15 @@ export function RunDetailPage() {
                       ? filteredCases.filter((item) => item.category === tc.category)
                       : [];
                     const groupFailed = groupCases.filter((item) => item.status === 'FAILED').length;
+                    const existingPlan = run.rcaPlans.find(
+                      (p) => p.testCaseId === tc.id || p.testCaseCode === tc.code
+                    );
+                    const generatingForCase = run.status === 'ANALYZING' && pendingRcaCaseIds.has(tc.id);
+                    const isCaseReverifying =
+                      reverifyingCaseIds.has(tc.id) ||
+                      tc.reverifyStatus === 'RUNNING' ||
+                      tc.reverifyStatus === 'PENDING';
+
                     return (
                       <div key={tc.id}>
                         {showGroupHeader && (
@@ -950,7 +780,6 @@ export function RunDetailPage() {
                         )}
                         <div className={`px-4 py-2.5 hover:bg-slate-50/80 transition-colors ${SUITE_STRIPE[tc.category]}`}>
                           <div className="flex items-center justify-between gap-3">
-                            {/* Left: Status icon (or Checkbox during selection / failed triage) + Title-first info */}
                             <div className="flex items-start gap-2.5 min-w-0 flex-1">
                               {canModifySelection ? (
                                 <input
@@ -968,11 +797,11 @@ export function RunDetailPage() {
                                     title="Select for batch RCA generation"
                                     className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-600 cursor-pointer"
                                   />
-                                  <TestStatusIcon status={tc.status} />
+                                  <TestStatusIcon status={tc.status} resolved={tc.reverifyStatus === 'PASSED'} />
                                 </div>
                               ) : (
                                 <div className="mt-0.5">
-                                  <TestStatusIcon status={tc.status} />
+                                  <TestStatusIcon status={tc.status} resolved={tc.reverifyStatus === 'PASSED'} />
                                 </div>
                               )}
 
@@ -993,124 +822,180 @@ export function RunDetailPage() {
                                       <span>{tc.durationMs}ms</span>
                                     </>
                                   )}
+                                  {isCaseReverifying && (
+                                    <span className="inline-flex items-center gap-1 rounded bg-indigo-50 border border-indigo-200 px-1.5 py-0.5 font-sans text-[11px] font-semibold text-indigo-700">
+                                      <Loader2 className="h-3 w-3 animate-spin" />
+                                      Re-verifying{tc.reverifyRunId ? ` (#${tc.reverifyRunId})` : ''}...
+                                    </span>
+                                  )}
+                                  {!isCaseReverifying && tc.reverifyStatus === 'PASSED' && tc.reverifyRunId && (
+                                    <Link
+                                      to={`/runs/${tc.reverifyRunId}`}
+                                      onClick={(e) => e.stopPropagation()}
+                                      className="inline-flex items-center gap-1 rounded bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 font-sans text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100"
+                                    >
+                                      <CheckCircle2 className="h-3 w-3 text-emerald-600" />
+                                      Verified Fixed · Run #{tc.reverifyRunId}
+                                      {tc.reverifyDurationMs !== null ? ` (${tc.reverifyDurationMs}ms)` : ''}
+                                    </Link>
+                                  )}
+                                  {!isCaseReverifying && tc.reverifyStatus === 'FAILED' && tc.reverifyRunId && (
+                                    <Link
+                                      to={`/runs/${tc.reverifyRunId}`}
+                                      onClick={(e) => e.stopPropagation()}
+                                      className="inline-flex items-center gap-1 rounded bg-rose-50 border border-rose-200 px-1.5 py-0.5 font-sans text-[11px] font-semibold text-rose-700 hover:bg-rose-100"
+                                    >
+                                      <XCircle className="h-3 w-3 text-rose-600" />
+                                      Not Fixed · Re-verify #{tc.reverifyRunId} Failed
+                                    </Link>
+                                  )}
                                 </div>
                               </button>
                             </div>
 
-                          {/* Right: Inline compact evidence buttons + expand chevron */}
-                          <div className="flex items-center gap-1.5 shrink-0">
-                            {tc.screenshotPath && (
-                              <button
-                                type="button"
-                                title="View Screenshot"
-                                onClick={() => setEvidenceTarget({ tc, kind: 'screenshot' })}
-                                className="inline-flex items-center gap-1 rounded border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:border-indigo-300 hover:text-indigo-700 cursor-pointer"
-                              >
-                                <ImageIcon className="h-3 w-3 text-indigo-600" />
-                                <span className="hidden sm:inline">Img</span>
-                              </button>
-                            )}
-                            {tc.videoPath && (
-                              <button
-                                type="button"
-                                title="Watch Video"
-                                onClick={() => setEvidenceTarget({ tc, kind: 'video' })}
-                                className="inline-flex items-center gap-1 rounded border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:border-indigo-300 hover:text-indigo-700 cursor-pointer"
-                              >
-                                <Video className="h-3 w-3 text-violet-600" />
-                                <span className="hidden sm:inline">Video</span>
-                              </button>
-                            )}
-                            {tc.logPath && (
-                              <button
-                                type="button"
-                                title={tc.category === 'BACKEND' ? 'View HTTP Request/Response Trace' : 'View Execution Log'}
-                                onClick={() => setEvidenceTarget({ tc, kind: 'log' })}
-                                className="inline-flex items-center gap-1 rounded border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:border-indigo-300 hover:text-indigo-700 cursor-pointer"
-                              >
-                                <FileText className="h-3 w-3 text-emerald-600" />
-                                <span className="hidden sm:inline">{tc.category === 'BACKEND' ? 'HTTP Trace' : 'Log'}</span>
-                              </button>
-                            )}
-                            <button
-                              type="button"
-                              onClick={() => toggleExpand(tc.id)}
-                              className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
-                              aria-label="Toggle details"
-                            >
-                              {expanded ? (
-                                <ChevronDown className="h-4 w-4" />
-                              ) : (
-                                <ChevronRight className="h-4 w-4" />
+                            {/* Evidence + Expand */}
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              {tc.screenshotPath && (
+                                <button
+                                  type="button"
+                                  title="View Screenshot"
+                                  onClick={() => setEvidenceTarget({ tc, kind: 'screenshot' })}
+                                  className="inline-flex items-center gap-1 rounded border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:border-indigo-300 hover:text-indigo-700 cursor-pointer"
+                                >
+                                  <ImageIcon className="h-3 w-3 text-indigo-600" />
+                                  <span className="hidden sm:inline">Img</span>
+                                </button>
                               )}
-                            </button>
-                          </div>
-                        </div>
-
-                        {tc.errorMessage && (
-                          <div className="mt-2 ml-6 text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded px-2.5 py-1.5">
-                            {tc.errorMessage}
-                          </div>
-                        )}
-
-                        {tc.status === 'FAILED' && (canTriageFailed || isEngineer) && (
-                          <div className="mt-2 ml-6 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-slate-50 border border-slate-200/80 px-3 py-2">
-                            <div className="flex items-center gap-2 flex-wrap">
-                              {canTriageFailed ? (
-                                <>
-                                  <span className="text-[11px] font-semibold text-slate-600">Assign:</span>
-                                  <select
-                                    disabled={saving}
-                                    value={tc.assignedToUserId ? String(tc.assignedToUserId) : ''}
-                                    onChange={(e) =>
-                                      handleAssignTestCase(tc, e.target.value ? Number(e.target.value) : null)
-                                    }
-                                    className="h-7 rounded-md border border-slate-300 bg-white px-2 text-xs text-slate-800"
-                                  >
-                                    <option value="">Unassigned</option>
-                                    {[...assignableUsers]
-                                      .filter((u) => u.role !== 'ADMIN')
-                                      .sort((a, b) => {
-                                        const wanted =
-                                          tc.category === 'FRONTEND'
-                                            ? 'UI'
-                                            : tc.category === 'SECURITY'
-                                              ? 'SECURITY'
-                                              : 'DEV';
-                                        return (a.department === wanted ? 0 : 1) - (b.department === wanted ? 0 : 1);
-                                      })
-                                      .map((u) => (
-                                        <option key={u.id} value={u.id}>
-                                          {u.name} ({u.department})
-                                        </option>
-                                      ))}
-                                  </select>
-                                </>
-                              ) : (
-                                tc.assignedToName && (
-                                  <span className="text-xs font-medium text-slate-700">
-                                    Assigned to {tc.assignedToName}
-                                  </span>
-                                )
+                              {tc.videoPath && (
+                                <button
+                                  type="button"
+                                  title="Watch Video"
+                                  onClick={() => setEvidenceTarget({ tc, kind: 'video' })}
+                                  className="inline-flex items-center gap-1 rounded border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:border-indigo-300 hover:text-indigo-700 cursor-pointer"
+                                >
+                                  <Video className="h-3 w-3 text-violet-600" />
+                                  <span className="hidden sm:inline">Video</span>
+                                </button>
                               )}
+                              {tc.logPath && (
+                                <button
+                                  type="button"
+                                  title={tc.category === 'BACKEND' ? 'View HTTP Request/Response Trace' : 'View Execution Log'}
+                                  onClick={() => setEvidenceTarget({ tc, kind: 'log' })}
+                                  className="inline-flex items-center gap-1 rounded border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:border-indigo-300 hover:text-indigo-700 cursor-pointer"
+                                >
+                                  <FileText className="h-3 w-3 text-emerald-600" />
+                                  <span className="hidden sm:inline">{tc.category === 'BACKEND' ? 'HTTP Trace' : 'Log'}</span>
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => toggleExpand(tc.id)}
+                                className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+                                aria-label="Toggle details"
+                              >
+                                {expanded ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
+                              </button>
                             </div>
+                          </div>
 
-                            {(() => {
-                              const existingPlan = run.rcaPlans.find(
-                                (p) => p.testCaseId === tc.id || p.testCaseCode === tc.code
-                              );
-                              const generatingForCase =
-                                run.status === 'ANALYZING' && pendingRcaCaseIds.has(tc.id);
-                              if (generatingForCase) {
-                                return (
-                                  <span className="h-7 inline-flex items-center gap-1.5 rounded-md border border-indigo-200 bg-indigo-50 px-2.5 text-xs font-semibold text-indigo-700">
-                                    <Loader2 className="h-3 w-3 animate-spin" />
-                                    Generating RCA...
+                          {tc.errorMessage && (
+                            <div
+                              className={`mt-2 ml-6 text-xs rounded px-2.5 py-1.5 border ${
+                                tc.reverifyStatus === 'PASSED'
+                                  ? 'text-slate-600 bg-slate-50 border-slate-200'
+                                  : 'text-rose-700 bg-rose-50 border-rose-200'
+                              }`}
+                            >
+                              {tc.reverifyStatus === 'PASSED' && (
+                                <span className="font-semibold text-emerald-700 mr-1">Initial failure (fixed):</span>
+                              )}
+                              {tc.errorMessage}
+                            </div>
+                          )}
+
+                          {tc.reverifyRunId && (tc.reverifyStatus === 'FAILED' || tc.reverifyStatus === 'PASSED') && (
+                            <div
+                              className={`mt-2 ml-6 flex flex-wrap items-center justify-between gap-2 rounded border px-2.5 py-1.5 text-xs ${
+                                tc.reverifyStatus === 'FAILED'
+                                  ? 'border-rose-300 bg-rose-50/90 text-rose-900'
+                                  : 'border-emerald-200 bg-emerald-50/80 text-emerald-900'
+                              }`}
+                            >
+                              <div className="min-w-0 flex-1">
+                                <Link to={`/runs/${tc.reverifyRunId}`} className="font-semibold hover:underline">
+                                  Latest Re-verify #{tc.reverifyRunId} {tc.reverifyStatus === 'FAILED' ? 'Failed' : 'Passed'}
+                                </Link>
+                                {tc.reverifyStatus === 'FAILED' && (
+                                  <span className="ml-1.5">
+                                    — {tc.reverifyErrorMessage || 'Assertion still failing during re-verification'}
                                   </span>
-                                );
-                              }
-                              return existingPlan ? (
-                                <div className="flex items-center gap-2">
+                                )}
+                              </div>
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                {tc.reverifyScreenshotPath && (
+                                  <button
+                                    type="button"
+                                    onClick={() => openReverifyEvidence(tc, 'screenshot')}
+                                    className="inline-flex items-center gap-1 rounded border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-700 hover:border-indigo-300 cursor-pointer"
+                                  >
+                                    <ImageIcon className="h-3 w-3 text-indigo-600" />
+                                    Img
+                                  </button>
+                                )}
+                                {tc.reverifyVideoPath && (
+                                  <button
+                                    type="button"
+                                    onClick={() => openReverifyEvidence(tc, 'video')}
+                                    className="inline-flex items-center gap-1 rounded border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-700 hover:border-indigo-300 cursor-pointer"
+                                  >
+                                    <Video className="h-3 w-3 text-violet-600" />
+                                    Video
+                                  </button>
+                                )}
+                                {tc.reverifyLogPath && (
+                                  <button
+                                    type="button"
+                                    onClick={() => openReverifyEvidence(tc, 'log')}
+                                    className="inline-flex items-center gap-1 rounded border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-700 hover:border-indigo-300 cursor-pointer"
+                                  >
+                                    <FileText className="h-3 w-3 text-emerald-600" />
+                                    {tc.category === 'BACKEND' ? 'HTTP Trace' : 'Log'}
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          )}
+
+                          {/* Failed test link back from REVERIFY child run */}
+                          {tc.status === 'FAILED' && run.runType === 'REVERIFY' && parentRun && (
+                            <div className="mt-2 ml-6 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-slate-50 border border-slate-200/80 px-3 py-2">
+                              <span className="text-xs text-slate-600">
+                                Re-verify of{' '}
+                                <Link to={`/runs/${parentRun.id}`} className="font-semibold text-indigo-700 hover:underline">
+                                  Run #{parentRun.id}
+                                </Link>{' '}
+                                ({tc.code})
+                              </span>
+                              <Link
+                                to={`/runs/${parentRun.id}`}
+                                className="h-7 inline-flex items-center rounded-md border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                              >
+                                Back to Run #{parentRun.id}
+                              </Link>
+                            </div>
+                          )}
+
+                          {/* Simple Failed Case Actions: Generate/View RCA + Re-verify */}
+                          {tc.status === 'FAILED' && run.runType === 'INITIAL' && canTriageFailed && (
+                            <div className="mt-2 ml-6 flex flex-wrap items-center justify-end gap-2 rounded-lg bg-slate-50 border border-slate-200/80 px-3 py-2">
+                              {generatingForCase ? (
+                                <span className="h-7 inline-flex items-center gap-1.5 rounded-md border border-indigo-200 bg-indigo-50 px-2.5 text-xs font-semibold text-indigo-700">
+                                  <Loader2 className="h-3 w-3 animate-spin" />
+                                  Generating RCA...
+                                </span>
+                              ) : existingPlan ? (
+                                <>
                                   <button
                                     type="button"
                                     onClick={() => toggleInlineRca(existingPlan.id)}
@@ -1132,17 +1017,16 @@ export function RunDetailPage() {
                                       </>
                                     )}
                                   </button>
-                                  {canTriageFailed && (
-                                    <button
-                                      type="button"
-                                      disabled={saving}
-                                      onClick={() => handleRequestRca('', [tc.id])}
-                                      className="h-7 inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer"
-                                    >
-                                      Re-run RCA
-                                    </button>
-                                  )}
-                                </div>
+                                  <button
+                                    type="button"
+                                    disabled={saving}
+                                    onClick={() => handleRequestRca('', [tc.id])}
+                                    className="h-7 inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer"
+                                  >
+                                    <SearchCheck className="h-3 w-3" />
+                                    Re-run RCA
+                                  </button>
+                                </>
                               ) : (
                                 <button
                                   type="button"
@@ -1153,63 +1037,68 @@ export function RunDetailPage() {
                                   <SearchCheck className="h-3 w-3" />
                                   Generate RCA
                                 </button>
-                              );
-                            })()}
-                          </div>
-                        )}
+                              )}
+                              <button
+                                type="button"
+                                disabled={saving || isCaseReverifying}
+                                onClick={() => handleReverifyTestCase(tc.id)}
+                                className="h-7 inline-flex items-center gap-1 rounded-md bg-emerald-600 px-2.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-60 cursor-pointer"
+                              >
+                                {isCaseReverifying ? (
+                                  <>
+                                    <Loader2 className="h-3 w-3 animate-spin" />
+                                    Re-verifying...
+                                  </>
+                                ) : (
+                                  <>
+                                    <RotateCw className="h-3 w-3" />
+                                    Re-verify
+                                  </>
+                                )}
+                              </button>
+                            </div>
+                          )}
 
-                        {(() => {
-                          if (!user) return null;
-                          const inlinePlan =
-                            tc.status === 'FAILED'
-                              ? run.rcaPlans.find(
-                                  (p) => p.testCaseId === tc.id || p.testCaseCode === tc.code
-                                )
-                              : undefined;
-                          if (!inlinePlan || !expandedRcaIds.has(inlinePlan.id)) return null;
-                          return (
+                          {existingPlan && expandedRcaIds.has(existingPlan.id) && (
                             <div className="mt-2 ml-6">
                               <RcaPlanCard
-                                plan={inlinePlan}
+                                plan={existingPlan}
                                 linkedCase={tc}
                                 expanded={true}
                                 inlineMode={true}
-                                currentUserId={user.id}
-                                userRole={user.role}
-                                assignableUsers={assignableUsers}
                                 busy={saving}
-                                onToggleExpand={() => toggleInlineRca(inlinePlan.id)}
+                                onToggleExpand={() => toggleInlineRca(existingPlan.id)}
                                 onApprovePlan={handleApprovePlan}
                                 onRejectPlan={handleRejectPlan}
-                                onAssignPlan={handleAssignRcaPlan}
                                 onOpenEvidence={(c, kind) => setEvidenceTarget({ tc: c, kind })}
+                                onRequestCaseRca={(tcId) => handleRequestRca('', [tcId])}
+                                onReverifyCase={handleReverifyTestCase}
                               />
                             </div>
-                          );
-                        })()}
+                          )}
 
-                        {expanded && (
-                          <div className="mt-2 ml-6 rounded-lg bg-slate-50 border border-slate-200/80 p-3 text-xs space-y-1.5">
-                            {tc.preconditions && (
+                          {expanded && (
+                            <div className="mt-2 ml-6 rounded-lg bg-slate-50 border border-slate-200/80 p-3 text-xs space-y-1.5">
+                              {tc.preconditions && (
+                                <div>
+                                  <span className="font-semibold text-slate-700">Preconditions: </span>
+                                  <span className="text-slate-600">{tc.preconditions}</span>
+                                </div>
+                              )}
                               <div>
-                                <span className="font-semibold text-slate-700">Preconditions: </span>
-                                <span className="text-slate-600">{tc.preconditions}</span>
+                                <div className="font-semibold text-slate-700 mb-0.5">Steps:</div>
+                                <ol className="list-decimal list-inside space-y-0.5 text-slate-600">
+                                  {tc.steps.map((step, i) => (
+                                    <li key={i}>{step}</li>
+                                  ))}
+                                </ol>
                               </div>
-                            )}
-                            <div>
-                              <div className="font-semibold text-slate-700 mb-0.5">Steps:</div>
-                              <ol className="list-decimal list-inside space-y-0.5 text-slate-600">
-                                {tc.steps.map((step, idx) => (
-                                  <li key={idx}>{step}</li>
-                                ))}
-                              </ol>
+                              <div>
+                                <span className="font-semibold text-slate-700">Expected: </span>
+                                <span className="text-emerald-700 font-medium">{tc.expectedResult}</span>
+                              </div>
                             </div>
-                            <div>
-                              <span className="font-semibold text-slate-700">Expected: </span>
-                              <span className="text-emerald-700 font-medium">{tc.expectedResult}</span>
-                            </div>
-                          </div>
-                        )}
+                          )}
                         </div>
                       </div>
                     );
@@ -1219,28 +1108,25 @@ export function RunDetailPage() {
             </div>
           )}
 
-          {/* Tab 2: RCA & Resolution Plan */}
-          {workspaceTab === 'RCA' && user && (
+          {/* Tab 2: RCA & Fix Plan */}
+          {workspaceTab === 'RCA' && (
             <div className="-mt-3">
               <RcaPanel
-                currentUserId={user.id}
-                userRole={user.role}
                 rcaPlans={run.rcaPlans}
                 testCases={run.testCases}
-                assignableUsers={assignableUsers}
                 canRequestRca={canRequestRca}
                 busy={saving}
-                onRequestRca={handleRequestRca}
+                onRequestRca={(extra) => handleRequestRca(extra)}
                 onApprovePlan={handleApprovePlan}
                 onRejectPlan={handleRejectPlan}
-                onAssignPlan={handleAssignRcaPlan}
-                onAutoAssign={handleAutoAssignRca}
                 onOpenEvidence={(tc, kind) => setEvidenceTarget({ tc, kind })}
+                onRequestCaseRca={(tcId) => handleRequestRca('', [tcId])}
+                onReverifyCase={handleReverifyTestCase}
               />
             </div>
           )}
 
-          {/* Tab 3: Jira Story & Acceptance Criteria */}
+          {/* Tab 3: Jira & Criteria */}
           {workspaceTab === 'JIRA' && (
             <div className="rounded-b-xl bg-white border border-t-0 border-slate-200 p-5 space-y-3 -mt-3">
               <div className="flex items-center justify-between border-b border-slate-100 pb-2.5">
@@ -1264,109 +1150,42 @@ export function RunDetailPage() {
                 <div>
                   <h2 className="text-sm font-semibold text-slate-900">Fix Re-verification History</h2>
                   <p className="text-xs text-slate-500 mt-0.5">
-                    Searchable, paginated log of every developer patch and its re-verification evidence.
+                    Paginated history of applied fixes and targeted re-verification runs.
                   </p>
                 </div>
-                {canRerunFullSuite && (
-                  <button
-                    type="button"
-                    disabled={saving}
-                    onClick={handleRerunFullSuite}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-60 cursor-pointer"
-                  >
-                    <RotateCw className="h-3.5 w-3.5" />
-                    Re-run Full Regression Suite
-                  </button>
-                )}
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={handleRerunFullSuite}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-60 cursor-pointer"
+                >
+                  <RotateCw className="h-3.5 w-3.5" />
+                  Re-run Full Suite
+                </button>
               </div>
-              <ReverifyTable parentRunId={run.id} isEngineer={isEngineer} pageSize={20} />
+              <ReverifyTable parentRunId={run.id} pageSize={20} />
             </div>
           )}
 
-          {/* Tab 5: All Attempts for this Jira Story */}
+          {/* Tab 5: All Attempts */}
           {workspaceTab === 'ATTEMPTS' && (
             <div className="rounded-b-xl bg-white border border-t-0 border-slate-200 p-5 space-y-3 -mt-3">
               <div className="border-b border-slate-100 pb-2.5">
-                <h2 className="text-sm font-semibold text-slate-900">
-                  Run Attempts for {run.jiraId}
-                </h2>
+                <h2 className="text-sm font-semibold text-slate-900">Run Attempts for {run.jiraId}</h2>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  Switch between prior executions and full regression re-runs without cluttering the Dashboard.
+                  Switch between prior executions and regression re-runs.
                 </p>
               </div>
               <AttemptsTable runId={run.id} currentRunId={run.id} pageSize={10} />
             </div>
           )}
-        </div>
 
-        {/* Right Sticky Inspector Rail: Assignment + Timeline */}
-        <div className="lg:col-span-4 space-y-3.5">
-          {user?.role !== 'ADMIN' && !isEngineer && (
-            <div className="rounded-xl bg-white border border-slate-200 p-4 space-y-2.5">
-              <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-slate-700">
-                <UserPlus className="h-3.5 w-3.5 text-indigo-600" />
-                Assign / Escalate Whole Run
-              </div>
-              <p className="text-[11px] text-slate-500">
-                Routes the entire run. To split Backend/UI/Security bugs to separate developers, assign per bug in{' '}
-                <strong>RCA &amp; Resolution</strong>.
-              </p>
-              <div className="flex gap-2">
-                <select
-                  value={assigneeSelection}
-                  onChange={(e) => setAssigneeSelection(e.target.value)}
-                  className="flex-1 min-w-0 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
-                >
-                  <option value="">Team Queue (Unassigned)</option>
-                  {assignableUsers
-                    .filter((u) => u.role !== 'ADMIN')
-                    .map((u) => (
-                      <option key={u.id} value={u.id}>
-                        {u.name} ({u.role.replace('_', ' ')} · {u.department})
-                      </option>
-                    ))}
-                </select>
-                <button
-                  type="button"
-                  disabled={saving}
-                  onClick={handleAssign}
-                  className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700 cursor-pointer shrink-0"
-                >
-                  Assign
-                </button>
-              </div>
+          {/* Tab 6: Scannable Activity Timeline */}
+          {workspaceTab === 'ACTIVITY' && (
+            <div className="-mt-3">
+              <ActivityTimeline events={run.events} runStatus={run.status} />
             </div>
           )}
-
-          <div className="rounded-xl bg-white border border-slate-200 p-4 space-y-3 h-fit">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-2.5">
-              <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-700">
-                Live Execution Timeline
-              </h2>
-              <span className="text-[11px] font-mono text-slate-400">Newest first</span>
-            </div>
-            <div className="space-y-3 max-h-[520px] overflow-y-auto pr-1">
-              {timelineNewestFirst.map((event) => (
-                <div key={event.id} className="flex items-start gap-2.5">
-                  {event.status === 'DONE' || event.status === 'PASSED' ? (
-                    <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 mt-0.5 shrink-0" />
-                  ) : event.status === 'ERROR' || event.status === 'FAILED' ? (
-                    <AlertCircle className="h-3.5 w-3.5 text-rose-600 mt-0.5 shrink-0" />
-                  ) : (
-                    <Clock className="h-3.5 w-3.5 text-amber-600 mt-0.5 shrink-0" />
-                  )}
-                  <div className="min-w-0">
-                    <div className="text-[11px] font-mono font-semibold text-slate-800">{event.stage}</div>
-                    <div className="text-xs text-slate-600 mt-0.5 leading-snug">{event.message}</div>
-                    <div className="text-[10px] text-slate-400 mt-0.5">
-                      {new Date(event.createdAt).toLocaleTimeString()}
-                    </div>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
       </div>
 
       {evidenceTarget && (

@@ -1,24 +1,23 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Plus, UserCheck, UserX } from 'lucide-react';
 import { api } from '../lib/api';
-import { useAuth } from '../context/AuthContext';
-import type { UserRecord } from '../types/api';
-import { ActiveBadge, DepartmentBadge, RoleBadge } from '../components/Badge';
+import type { Role, UserRecord } from '../types/api';
+import { ActiveBadge, RoleBadge } from '../components/Badge';
 
-export function ManagerTeamPage() {
-  const { user } = useAuth();
-  const [members, setMembers] = useState<UserRecord[]>([]);
+export function AdminUsersPage() {
+  const [users, setUsers] = useState<UserRecord[]>([]);
   const [showForm, setShowForm] = useState(false);
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [role, setRole] = useState<Role>('USER');
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
-  const loadTeam = () => api.listTeam().then(setMembers);
+  const loadUsers = () => api.listUsers().then(setUsers);
 
   useEffect(() => {
-    loadTeam();
+    loadUsers();
   }, []);
 
   const handleCreate = async (e: FormEvent) => {
@@ -26,34 +25,41 @@ export function ManagerTeamPage() {
     setSaving(true);
     setError(null);
     try {
-      await api.createTeamMember({ name, email, password });
-      await loadTeam();
+      await api.createUser({ name, email, password, role });
+      await loadUsers();
       setName('');
       setEmail('');
       setPassword('');
+      setRole('USER');
       setShowForm(false);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to add team member');
+      setError(err instanceof Error ? err.message : 'Unable to create user');
     } finally {
       setSaving(false);
     }
   };
 
-  const toggleActive = async (member: UserRecord) => {
-    await api.updateTeamMember(member.id, { name: member.name, active: !member.active });
-    await loadTeam();
+  const toggleActive = async (target: UserRecord) => {
+    setError(null);
+    try {
+      await api.updateUser(target.id, {
+        name: target.name,
+        role: target.role,
+        active: !target.active,
+      });
+      await loadUsers();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to update user');
+    }
   };
 
   return (
     <div className="space-y-6">
       <div className="flex items-center justify-between">
         <div>
-          <div className="flex items-center gap-2.5">
-            <h1 className="text-2xl font-semibold tracking-tight text-slate-900">Manage Team</h1>
-            {user && <DepartmentBadge department={user.department} />}
-          </div>
+          <h1 className="text-2xl font-semibold tracking-tight text-slate-900">Manage Users</h1>
           <p className="text-sm text-slate-500 mt-0.5">
-            Create and manage members scoped strictly to your {user?.department} department.
+            Admin creates and manages user accounts — no multi-tier manager or department hierarchy.
           </p>
         </div>
         <button
@@ -62,19 +68,25 @@ export function ManagerTeamPage() {
           className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700 cursor-pointer"
         >
           <Plus className="h-4 w-4" />
-          {showForm ? 'Close' : 'Add Team Member'}
+          {showForm ? 'Close' : 'Add User'}
         </button>
       </div>
 
+      {error && !showForm && (
+        <div className="rounded-lg border border-rose-200 bg-rose-50 px-3.5 py-2 text-sm text-rose-700">
+          {error}
+        </div>
+      )}
+
       {showForm && (
         <form onSubmit={handleCreate} className="rounded-xl bg-white border border-slate-200 p-6 space-y-4">
-          <h2 className="text-sm font-semibold text-slate-900">Add Member to {user?.department} Team</h2>
+          <h2 className="text-sm font-semibold text-slate-900">Create Account</h2>
           {error && (
             <div className="rounded-lg border border-rose-200 bg-rose-50 px-3.5 py-2 text-sm text-rose-700">
               {error}
             </div>
           )}
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
             <input
               required
               value={name}
@@ -87,7 +99,7 @@ export function ManagerTeamPage() {
               required
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              placeholder="engineer@company.com"
+              placeholder="developer@company.com"
               className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
             />
             <input
@@ -99,6 +111,14 @@ export function ManagerTeamPage() {
               placeholder="Initial Password (min 6)"
               className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
             />
+            <select
+              value={role}
+              onChange={(e) => setRole(e.target.value as Role)}
+              className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+            >
+              <option value="USER">USER (Developer / Tester)</option>
+              <option value="ADMIN">ADMIN</option>
+            </select>
           </div>
           <div className="flex justify-end">
             <button
@@ -106,7 +126,7 @@ export function ManagerTeamPage() {
               disabled={saving}
               className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700 cursor-pointer"
             >
-              {saving ? 'Adding...' : 'Add Team Member'}
+              {saving ? 'Creating...' : 'Create User'}
             </button>
           </div>
         </form>
@@ -124,24 +144,24 @@ export function ManagerTeamPage() {
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100 text-sm">
-            {members.map((m) => (
-              <tr key={m.id} className="hover:bg-slate-50/80">
-                <td className="px-5 py-3.5 font-medium text-slate-900">{m.name}</td>
-                <td className="px-5 py-3.5 font-mono text-xs text-slate-600">{m.email}</td>
+            {users.map((u) => (
+              <tr key={u.id} className="hover:bg-slate-50/80">
+                <td className="px-5 py-3.5 font-medium text-slate-900">{u.name}</td>
+                <td className="px-5 py-3.5 font-mono text-xs text-slate-600">{u.email}</td>
                 <td className="px-5 py-3.5">
-                  <RoleBadge role={m.role} />
+                  <RoleBadge role={u.role} />
                 </td>
                 <td className="px-5 py-3.5">
-                  <ActiveBadge active={m.active} />
+                  <ActiveBadge active={u.active} />
                 </td>
                 <td className="px-5 py-3.5 text-right">
                   <button
                     type="button"
-                    onClick={() => toggleActive(m)}
+                    onClick={() => toggleActive(u)}
                     className="inline-flex items-center gap-1 text-xs font-semibold text-slate-700 hover:text-indigo-600 cursor-pointer"
                   >
-                    {m.active ? <UserX className="h-3.5 w-3.5" /> : <UserCheck className="h-3.5 w-3.5" />}
-                    {m.active ? 'Deactivate' : 'Activate'}
+                    {u.active ? <UserX className="h-3.5 w-3.5" /> : <UserCheck className="h-3.5 w-3.5" />}
+                    {u.active ? 'Deactivate' : 'Activate'}
                   </button>
                 </td>
               </tr>

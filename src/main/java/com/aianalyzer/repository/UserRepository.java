@@ -1,6 +1,5 @@
 package com.aianalyzer.repository;
 
-import com.aianalyzer.domain.Department;
 import com.aianalyzer.domain.Role;
 import com.aianalyzer.domain.User;
 import java.util.Optional;
@@ -14,8 +13,4 @@ public interface UserRepository extends JpaRepository<User, Long> {
     boolean existsByEmailIgnoreCase(String email);
 
     Page<User> findByRole(Role role, Pageable pageable);
-
-    Page<User> findByDepartmentAndRoleNot(Department department, Role excludedRole, Pageable pageable);
-
-    Page<User> findByActiveTrue(Pageable pageable);
 }

@@ -1,5 +1,6 @@
 package com.aianalyzer.controller;
 
+import com.aianalyzer.dto.PageResponse;
 import com.aianalyzer.dto.ProjectDto.ProjectResponse;
 import com.aianalyzer.dto.ProjectDto.SaveProjectRequest;
 import com.aianalyzer.dto.ProjectDto.TestJiraRequest;
@@ -7,7 +8,6 @@ import com.aianalyzer.jira.JiraConnectionResult;
 import com.aianalyzer.security.AuthenticatedUser;
 import com.aianalyzer.service.ProjectService;
 import jakarta.validation.Valid;
-import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.web.PageableDefault;
@@ -33,10 +33,10 @@ public class ProjectController {
     }
 
     @GetMapping
-    public Page<ProjectResponse> listProjects(
+    public PageResponse<ProjectResponse> listProjects(
             @PageableDefault(size = 50, sort = "createdAt", direction = Sort.Direction.DESC) Pageable pageable
     ) {
-        return projectService.listProjects(pageable);
+        return PageResponse.from(projectService.listProjects(pageable));
     }
 
     @PostMapping

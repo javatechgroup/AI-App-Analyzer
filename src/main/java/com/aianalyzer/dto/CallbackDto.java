@@ -1,6 +1,5 @@
 package com.aianalyzer.dto;
 
-import com.aianalyzer.domain.Department;
 import com.aianalyzer.domain.IssueCategory;
 import com.aianalyzer.domain.TestCaseStatus;
 import com.aianalyzer.domain.TestCategory;
@@ -70,9 +69,7 @@ public final class CallbackDto {
             @NotEmpty List<String> affectedFiles,
             @NotBlank String proposedDiff,
             Long requestedByUserId,
-            @Size(max = 30) String testCaseCode,
-            Department assignedDepartment,
-            Long assignedToUserId
+            @Size(max = 30) String testCaseCode
     ) {
     }
 

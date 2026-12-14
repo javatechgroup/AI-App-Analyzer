@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
+import { Link } from 'react-router-dom';
 import { CheckCircle2, FolderGit2, Plus, PlugZap, XCircle } from 'lucide-react';
 import { api } from '../lib/api';
 import type { JiraConnectionResult, JiraMode, ProjectRecord } from '../types/api';
@@ -14,7 +15,7 @@ export function ProjectsPage() {
   const [jiraBaseUrl, setJiraBaseUrl] = useState('');
   const [jiraEmail, setJiraEmail] = useState('');
   const [jiraApiToken, setJiraApiToken] = useState('');
-  const [localRepoPath, setLocalRepoPath] = useState('e:\\AI-App-Analyzer');
+  const [localRepoPath, setLocalRepoPath] = useState('');
   const [appBaseUrl, setAppBaseUrl] = useState('http://localhost:5173');
 
   const [error, setError] = useState<string | null>(null);
@@ -34,7 +35,7 @@ export function ProjectsPage() {
     setJiraBaseUrl('');
     setJiraEmail('');
     setJiraApiToken('');
-    setLocalRepoPath('e:\\AI-App-Analyzer');
+    setLocalRepoPath('');
     setAppBaseUrl('http://localhost:5173');
     setError(null);
     setTestResult(null);
@@ -288,13 +289,21 @@ export function ProjectsPage() {
                   ? `${project.jiraEmail} · ${project.hasJiraToken ? 'Token encrypted' : 'No token'}`
                   : 'Mock Jira ready (DEMO-101..103 or custom)'}
               </span>
-              <button
-                type="button"
-                onClick={() => openEdit(project)}
-                className="font-semibold text-indigo-600 hover:text-indigo-700 cursor-pointer"
-              >
-                Edit
-              </button>
+              <div className="flex items-center gap-3 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => openEdit(project)}
+                  className="font-semibold text-slate-600 hover:text-slate-900 cursor-pointer"
+                >
+                  Edit
+                </button>
+                <Link
+                  to={`/runs/new?projectId=${project.id}`}
+                  className="font-semibold text-indigo-600 hover:text-indigo-700"
+                >
+                  Run →
+                </Link>
+              </div>
             </div>
           </div>
         ))}

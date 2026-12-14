@@ -179,7 +179,7 @@ async function runFrontendInteractiveTest(page, appBaseUrl, tc, logLines, consol
 
   if (hasLoginForm && isInvalidLogin) {
     await showHud(page, tc.code, 'Step 2: Entering invalid password to test inline error handling');
-    await emailInput.first().fill('qa@local');
+    await emailInput.first().fill('user@local');
     await page.waitForTimeout(350);
     await passwordInput.first().fill('WrongPassword999!');
     await page.waitForTimeout(350);
@@ -199,8 +199,8 @@ async function runFrontendInteractiveTest(page, appBaseUrl, tc, logLines, consol
   }
 
   if (hasLoginForm) {
-    await showHud(page, tc.code, 'Step 2: Filling valid QA credentials (qa@local)');
-    await emailInput.first().fill('qa@local');
+    await showHud(page, tc.code, 'Step 2: Filling valid user credentials (user@local)');
+    await emailInput.first().fill('user@local');
     await page.waitForTimeout(350);
     await passwordInput.first().fill('Password123!');
     await page.waitForTimeout(350);
@@ -252,7 +252,7 @@ async function runSecurityTest(page, appBaseUrl, tc, logLines) {
     (tc.code.endsWith('01') || titleLower.includes('rbac') || titleLower.includes('unauth') || titleLower.includes('token'));
 
   if (isAuthCheck) {
-    for (const endpoint of ['/api/projects', '/api/admin/managers', '/api/runs']) {
+    for (const endpoint of ['/api/projects', '/api/admin/users', '/api/runs']) {
       const apiRes = await page.request.get(`${base}${endpoint}`);
       const status = apiRes.status();
       logLines.push(`Unauthenticated GET ${endpoint} -> HTTP ${status}`);

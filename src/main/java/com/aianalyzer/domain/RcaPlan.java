@@ -27,13 +27,6 @@ public class RcaPlan {
     @Column(name = "test_case_code", length = 30)
     private String testCaseCode;
 
-    @Column(name = "assigned_to_user_id")
-    private Long assignedToUserId;
-
-    @Enumerated(EnumType.STRING)
-    @Column(name = "assigned_department", length = 20)
-    private Department assignedDepartment;
-
     @Column(name = "requested_by", nullable = false)
     private Long requestedBy;
 
@@ -95,22 +88,6 @@ public class RcaPlan {
 
     public void setTestCaseCode(String testCaseCode) {
         this.testCaseCode = testCaseCode;
-    }
-
-    public Long getAssignedToUserId() {
-        return assignedToUserId;
-    }
-
-    public void setAssignedToUserId(Long assignedToUserId) {
-        this.assignedToUserId = assignedToUserId;
-    }
-
-    public Department getAssignedDepartment() {
-        return assignedDepartment;
-    }
-
-    public void setAssignedDepartment(Department assignedDepartment) {
-        this.assignedDepartment = assignedDepartment;
     }
 
     public Long getRequestedBy() {

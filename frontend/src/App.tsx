@@ -8,8 +8,7 @@ import { ProjectsPage } from './pages/ProjectsPage';
 import { NewRunPage } from './pages/NewRunPage';
 import { RunsHistoryPage } from './pages/RunsHistoryPage';
 import { RunDetailPage } from './pages/RunDetailPage';
-import { AdminManagersPage } from './pages/AdminManagersPage';
-import { ManagerTeamPage } from './pages/ManagerTeamPage';
+import { AdminUsersPage } from './pages/AdminUsersPage';
 import type { Role } from './types/api';
 
 function RequireAuth({ children, allowedRoles }: { children: ReactNode; allowedRoles?: Role[] }) {
@@ -48,18 +47,10 @@ export function App() {
             <Route path="runs/new" element={<NewRunPage />} />
             <Route path="runs/:runId" element={<RunDetailPage />} />
             <Route
-              path="admin/managers"
+              path="admin/users"
               element={
                 <RequireAuth allowedRoles={['ADMIN']}>
-                  <AdminManagersPage />
-                </RequireAuth>
-              }
-            />
-            <Route
-              path="manager/team"
-              element={
-                <RequireAuth allowedRoles={['MANAGER']}>
-                  <ManagerTeamPage />
+                  <AdminUsersPage />
                 </RequireAuth>
               }
             />

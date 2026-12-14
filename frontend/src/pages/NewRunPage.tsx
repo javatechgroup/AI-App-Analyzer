@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { Play, Sparkles } from 'lucide-react';
 import { api } from '../lib/api';
 import type { ProjectRecord } from '../types/api';
@@ -8,7 +8,9 @@ const SAMPLE_TICKETS = ['DEMO-101', 'DEMO-102', 'DEMO-103'];
 
 export function NewRunPage() {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const [projects, setProjects] = useState<ProjectRecord[]>([]);
+  const [projectsLoaded, setProjectsLoaded] = useState(false);
   const [projectId, setProjectId] = useState<number | ''>('');
   const [jiraId, setJiraId] = useState('DEMO-101');
   const [localRepoPathOverride, setLocalRepoPathOverride] = useState('');
@@ -18,14 +20,20 @@ export function NewRunPage() {
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
+    const requestedId = Number(searchParams.get('projectId'));
     api.listProjects().then((list) => {
       setProjects(list);
       if (list.length > 0) {
-        setProjectId(list[0].id);
-        setLocalRepoPathOverride(list[0].localRepoPath);
+        const picked = list.find((p) => p.id === requestedId) || list[0];
+        setProjectId(picked.id);
+        setLocalRepoPathOverride(picked.localRepoPath);
       }
+    }).catch((err) => {
+      setError(err instanceof Error ? err.message : 'Unable to load projects');
+    }).finally(() => {
+      setProjectsLoaded(true);
     });
-  }, []);
+  }, [searchParams]);
 
   const selectedProject = projects.find((p) => p.id === projectId);
 
@@ -68,6 +76,14 @@ export function NewRunPage() {
       </div>
 
       <form onSubmit={handleSubmit} className="rounded-xl bg-white border border-slate-200 p-6 space-y-5 shadow-xs">
+        {projectsLoaded && projects.length === 0 && (
+          <div className="rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-sm text-amber-900 flex items-center justify-between gap-3">
+            <span>No projects configured yet. Configure a project folder &amp; Jira mode first.</span>
+            <Link to="/projects" className="font-semibold text-indigo-700 hover:underline shrink-0">
+              Create Project →
+            </Link>
+          </div>
+        )}
         {error && (
           <div className="rounded-lg border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-sm text-rose-700">
             {error}

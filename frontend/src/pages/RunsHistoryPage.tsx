@@ -2,52 +2,44 @@ import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { CheckCircle2, ChevronDown, ChevronRight, History, Loader2, RotateCw, Search } from 'lucide-react';
 import { api } from '../lib/api';
-import { useAuth } from '../context/AuthContext';
 import type { ProjectRecord, RunStatus, RunSummaryRecord } from '../types/api';
 import { RunStatusBadge, getFixProgressMeta } from '../components/Badge';
 import { AttemptsTable } from '../components/AttemptsTable';
 import { ReverifyTable } from '../components/ReverifyTable';
 
 export function RunsHistoryPage() {
-  const { user } = useAuth();
   const navigate = useNavigate();
-  const isEngineer =
-    user?.role === 'UI_DEVELOPER' ||
-    user?.role === 'BACKEND_DEVELOPER' ||
-    user?.role === 'SECURITY_ENGINEER';
-  const canRerun = user?.role === 'QA_TESTER' || user?.role === 'MANAGER';
-
   const [runs, setRuns] = useState<RunSummaryRecord[]>([]);
   const [projects, setProjects] = useState<ProjectRecord[]>([]);
   const [projectId, setProjectId] = useState<string>('');
   const [jiraId, setJiraId] = useState<string>('');
   const [statusFilter, setStatusFilter] = useState<RunStatus | ''>('');
-  const [assignedToMe, setAssignedToMe] = useState<boolean>(false);
   const [expandedDrawer, setExpandedDrawer] = useState<Record<number, 'FIXES' | 'ATTEMPTS' | null>>({});
   const [rerunningId, setRerunningId] = useState<number | null>(null);
-  const [closingId, setClosingId] = useState<number | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    api.listProjects().then(setProjects);
+    api.listProjects().then(setProjects).catch(() => {});
   }, []);
 
   const loadRuns = () => {
     setLoading(true);
+    setError(null);
     api
       .listRuns({
         projectId: projectId ? Number(projectId) : undefined,
         jiraId: jiraId.trim() || undefined,
-        assignedToMe: isEngineer || assignedToMe,
         status: statusFilter || undefined,
       })
       .then(setRuns)
+      .catch((err) => setError(err instanceof Error ? err.message : 'Unable to load execution history'))
       .finally(() => setLoading(false));
   };
 
   useEffect(() => {
     loadRuns();
-  }, [projectId, jiraId, statusFilter, assignedToMe, isEngineer]);
+  }, [projectId, jiraId, statusFilter]);
 
   const toggleDrawer = (runId: number, mode: 'FIXES' | 'ATTEMPTS') => {
     setExpandedDrawer((prev) => ({
@@ -58,6 +50,7 @@ export function RunsHistoryPage() {
 
   const handleRerunFullSuite = async (run: RunSummaryRecord) => {
     setRerunningId(run.id);
+    setError(null);
     try {
       const created = await api.startRun({
         projectId: run.projectId,
@@ -66,18 +59,10 @@ export function RunsHistoryPage() {
         customJiraTitle: run.jiraTitle || undefined,
       });
       navigate(`/runs/${created.id}`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to re-run suite');
     } finally {
       setRerunningId(null);
-    }
-  };
-
-  const handleQuickClose = async (runId: number) => {
-    setClosingId(runId);
-    try {
-      await api.closeRun(runId);
-      loadRuns();
-    } finally {
-      setClosingId(null);
     }
   };
 
@@ -86,11 +71,16 @@ export function RunsHistoryPage() {
       <div>
         <h1 className="text-2xl font-semibold tracking-tight text-slate-900">Execution History</h1>
         <p className="text-sm text-slate-500 mt-0.5">
-          Search past Jira runs, review per-developer fixes, and trigger full regression verification.
+          Search past Jira runs, review re-verification fixes, and trigger regression re-runs.
         </p>
       </div>
 
       {/* Filters */}
+      {error && (
+        <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-sm text-rose-700">
+          {error}
+        </div>
+      )}
       <div className="rounded-xl bg-white border border-slate-200 p-3 flex flex-wrap items-center gap-2.5 shadow-2xs">
         <div className="relative flex-1 min-w-[220px]">
           <Search className="h-4 w-4 text-slate-400 absolute left-3 top-2.5" />
@@ -124,37 +114,21 @@ export function RunsHistoryPage() {
           <option value="COMPLETED">COMPLETED</option>
           <option value="RCA_PENDING">RCA PENDING</option>
           <option value="REPORT_READY">REPORT READY</option>
-          <option value="CLOSED">CLOSED</option>
           <option value="FAILED">FAILED</option>
         </select>
-
-        {isEngineer ? (
-          <span className="h-9 inline-flex items-center rounded-lg bg-slate-100 px-3 text-xs font-medium text-slate-600">
-            Assigned to Me only
-          </span>
-        ) : (
-          <label className="h-9 inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50/70 px-3 text-sm text-slate-700 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={assignedToMe}
-              onChange={(e) => setAssignedToMe(e.target.checked)}
-              className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-600"
-            />
-            Assigned to Me
-          </label>
-        )}
       </div>
 
-      {/* Minimal Enterprise Run List */}
+      {/* Run List */}
       <div className="rounded-xl bg-white border border-slate-200 shadow-2xs overflow-hidden divide-y divide-slate-200/80">
         {runs.map((run) => {
           const rollup = run.fixRollup;
           const reverifyCount = rollup?.totalReverifies ?? 0;
+          const openFailed = rollup?.openFailedCases ?? run.failedCount;
+          const allFailedFixed = run.failedCount > 0 && openFailed === 0;
           const progress = getFixProgressMeta(run.status, run.failedCount, run.totalCount, rollup);
           const drawerMode = expandedDrawer[run.id] ?? null;
           const showRerun =
-            canRerun &&
-            ['COMPLETED', 'REPORT_READY', 'RCA_PENDING', 'CLOSED'].includes(run.status) &&
+            ['COMPLETED', 'REPORT_READY', 'RCA_PENDING'].includes(run.status) &&
             (reverifyCount > 0 || run.failedCount > 0);
           const formattedTime = new Date(run.startedAt).toLocaleString(undefined, {
             month: 'short',
@@ -166,7 +140,6 @@ export function RunsHistoryPage() {
           return (
             <div key={run.id}>
               <div className="px-5 py-4 flex flex-col md:flex-row md:items-center md:justify-between gap-3 hover:bg-slate-50/60 transition-colors">
-                {/* Left: Clean Hierarchy (Title + Subtle Metadata Line) */}
                 <div className="min-w-0 space-y-1">
                   <div className="flex items-center gap-2 flex-wrap">
                     <Link
@@ -190,27 +163,34 @@ export function RunsHistoryPage() {
                     <span>{run.projectName}</span>
                     <span>·</span>
                     <span>{formattedTime}</span>
+                    {run.triggeredByName && (
+                      <>
+                        <span>·</span>
+                        <span>{run.triggeredByName}</span>
+                      </>
+                    )}
                     {run.totalCount > 0 && (
                       <>
                         <span>·</span>
                         <span className="font-mono tabular-nums">
                           <span className="text-emerald-700">{run.passedCount} passed</span>
                           {run.failedCount > 0 && (
-                            <span className="text-rose-600 font-medium">, {run.failedCount} failed</span>
+                            <span
+                              className={
+                                allFailedFixed
+                                  ? 'text-emerald-700 font-medium'
+                                  : 'text-rose-600 font-medium'
+                              }
+                            >
+                              , {run.failedCount} {allFailedFixed ? 'fixed' : 'failed'}
+                            </span>
                           )}
                         </span>
-                      </>
-                    )}
-                    {run.assignedDepartment && (
-                      <>
-                        <span>·</span>
-                        <span className="font-medium text-slate-600">{run.assignedDepartment}</span>
                       </>
                     )}
                   </div>
                 </div>
 
-                {/* Right: Single Clean Action & Status Strip */}
                 <div className="flex items-center gap-2.5 shrink-0 flex-wrap">
                   <RunStatusBadge status={run.status} />
 
@@ -234,7 +214,7 @@ export function RunsHistoryPage() {
                     </button>
                   )}
 
-                  {progress.tone !== 'none' && (reverifyCount > 0 || run.failedCount > 0 || run.status === 'CLOSED') && (
+                  {progress.tone !== 'none' && (reverifyCount > 0 || run.failedCount > 0) && (
                     <button
                       type="button"
                       onClick={() =>
@@ -245,7 +225,7 @@ export function RunsHistoryPage() {
                       className={`h-8 inline-flex items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors cursor-pointer ${
                         drawerMode === 'FIXES'
                           ? 'border-emerald-400 bg-emerald-100 text-emerald-900'
-                          : progress.tone === 'ready' || progress.tone === 'closed'
+                          : progress.tone === 'ready'
                             ? 'border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
                             : progress.tone === 'partial'
                               ? 'border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100'
@@ -254,7 +234,7 @@ export function RunsHistoryPage() {
                     >
                       <CheckCircle2
                         className={`h-3.5 w-3.5 ${
-                          progress.tone === 'ready' || progress.tone === 'closed'
+                          progress.tone === 'ready'
                             ? 'text-emerald-600'
                             : progress.tone === 'partial'
                               ? 'text-amber-600'
@@ -268,22 +248,6 @@ export function RunsHistoryPage() {
                         ) : (
                           <ChevronRight className="h-3.5 w-3.5 text-slate-400" />
                         ))}
-                    </button>
-                  )}
-
-                  {canRerun && progress.readyToClose && (
-                    <button
-                      type="button"
-                      disabled={closingId === run.id}
-                      onClick={() => handleQuickClose(run.id)}
-                      className="h-8 inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-60 cursor-pointer"
-                    >
-                      {closingId === run.id ? (
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      ) : (
-                        <CheckCircle2 className="h-3.5 w-3.5" />
-                      )}
-                      Mark Closed
                     </button>
                   )}
 
@@ -307,7 +271,7 @@ export function RunsHistoryPage() {
 
               {drawerMode === 'FIXES' && (
                 <div className="bg-slate-50/80 border-t border-slate-200/80 px-5 py-4">
-                  <ReverifyTable parentRunId={run.id} isEngineer={isEngineer} pageSize={10} />
+                  <ReverifyTable parentRunId={run.id} pageSize={10} />
                 </div>
               )}
               {drawerMode === 'ATTEMPTS' && (

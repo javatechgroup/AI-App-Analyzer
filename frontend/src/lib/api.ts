@@ -1,9 +1,9 @@
 import type {
-  Department,
   JiraConnectionResult,
   JiraMode,
   LoginResponse,
   ProjectRecord,
+  Role,
   RunDetailRecord,
   RunStatus,
   RunSummaryRecord,
@@ -66,34 +66,18 @@ export const api = {
 
   me: () => request<UserProfile>('/api/auth/me'),
 
-  // Admin
-  listManagers: async () => {
-    const page = await request<{ content: UserRecord[] }>('/api/admin/managers');
+  // Admin User Management
+  listUsers: async () => {
+    const page = await request<{ content: UserRecord[] }>('/api/admin/users');
     return page.content;
   },
-  createManager: (payload: { name: string; email: string; password: string; department: Department }) =>
-    request<UserRecord>('/api/admin/managers', {
+  createUser: (payload: { name: string; email: string; password: string; role: Role }) =>
+    request<UserRecord>('/api/admin/users', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
-  updateManager: (id: number, payload: { name: string; department: Department; active: boolean }) =>
-    request<UserRecord>(`/api/admin/managers/${id}`, {
-      method: 'PUT',
-      body: JSON.stringify(payload),
-    }),
-
-  // Manager
-  listTeam: async () => {
-    const page = await request<{ content: UserRecord[] }>('/api/manager/team');
-    return page.content;
-  },
-  createTeamMember: (payload: { name: string; email: string; password: string }) =>
-    request<UserRecord>('/api/manager/team', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    }),
-  updateTeamMember: (id: number, payload: { name: string; active: boolean }) =>
-    request<UserRecord>(`/api/manager/team/${id}`, {
+  updateUser: (id: number, payload: { name: string; role: Role; active: boolean }) =>
+    request<UserRecord>(`/api/admin/users/${id}`, {
       method: 'PUT',
       body: JSON.stringify(payload),
     }),
@@ -149,13 +133,11 @@ export const api = {
   listRuns: async (params?: {
     projectId?: number;
     jiraId?: string;
-    assignedToMe?: boolean;
     status?: RunStatus;
   }) => {
     const query = new URLSearchParams();
     if (params?.projectId) query.set('projectId', String(params.projectId));
     if (params?.jiraId) query.set('jiraId', params.jiraId);
-    if (params?.assignedToMe) query.set('assignedToMe', 'true');
     if (params?.status) query.set('status', params.status);
     const qs = query.toString();
     const page = await request<{ content: RunSummaryRecord[] }>(`/api/runs${qs ? `?${qs}` : ''}`);
@@ -163,10 +145,9 @@ export const api = {
   },
   listReverifyRuns: async (
     runId: number,
-    params?: { department?: Department; search?: string; page?: number; size?: number }
+    params?: { search?: string; page?: number; size?: number }
   ) => {
     const query = new URLSearchParams();
-    if (params?.department) query.set('department', params.department);
     if (params?.search) query.set('search', params.search);
     if (params?.page !== undefined) query.set('page', String(params.page));
     if (params?.size !== undefined) query.set('size', String(params.size));
@@ -208,29 +189,17 @@ export const api = {
     request<RunDetailRecord>(`/api/runs/${runId}/execute`, {
       method: 'POST',
     }),
-  listAssignableUsers: async () => {
-    const page = await request<{ content: UserRecord[] }>('/api/runs/assignable-users');
-    return page.content;
-  },
-  assignRun: (runId: number, payload: { assignedToUserId?: number | null; assignedDepartment?: Department | null }) =>
-    request<RunDetailRecord>(`/api/runs/${runId}/assign`, {
-      method: 'PATCH',
-      body: JSON.stringify(payload),
-    }),
   pinRun: (runId: number, pinned: boolean) =>
     request<RunDetailRecord>(`/api/runs/${runId}/pin`, {
       method: 'PATCH',
       body: JSON.stringify({ pinned }),
     }),
-  closeRun: (runId: number, note?: string) =>
-    request<RunDetailRecord>(`/api/runs/${runId}/close`, {
-      method: 'POST',
-      body: JSON.stringify({ note: note || null }),
-    }),
-  reopenRun: (runId: number) =>
-    request<RunDetailRecord>(`/api/runs/${runId}/reopen`, {
+  reverifyTestCase: (runId: number, testCaseId: number) =>
+    request<RunDetailRecord>(`/api/runs/${runId}/test-cases/${testCaseId}/reverify`, {
       method: 'POST',
     }),
+
+  // RCA & Local Fix
   requestRca: (runId: number, extraGuidance?: string, testCaseIds?: number[]) =>
     request<RunDetailRecord>(`/api/runs/${runId}/rca/request`, {
       method: 'POST',
@@ -238,28 +207,6 @@ export const api = {
         extraGuidance: extraGuidance || null,
         testCaseIds: testCaseIds && testCaseIds.length > 0 ? testCaseIds : null,
       }),
-    }),
-  assignTestCase: (
-    runId: number,
-    testCaseId: number,
-    payload: { assignedToUserId?: number | null; assignedDepartment?: Department | null }
-  ) =>
-    request<RunDetailRecord>(`/api/runs/${runId}/test-cases/${testCaseId}/assign`, {
-      method: 'PATCH',
-      body: JSON.stringify(payload),
-    }),
-  assignRcaPlan: (
-    runId: number,
-    planId: number,
-    payload: { assignedToUserId?: number | null; assignedDepartment?: Department | null }
-  ) =>
-    request<RunDetailRecord>(`/api/runs/${runId}/rca/${planId}/assign`, {
-      method: 'PATCH',
-      body: JSON.stringify(payload),
-    }),
-  autoAssignRcaPlans: (runId: number) =>
-    request<RunDetailRecord>(`/api/runs/${runId}/rca/auto-assign`, {
-      method: 'POST',
     }),
   approveRcaPlan: (planId: number) =>
     request<RunDetailRecord>(`/api/rca/${planId}/approve`, {

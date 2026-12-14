@@ -1,6 +1,5 @@
 package com.aianalyzer.dto;
 
-import com.aianalyzer.domain.Department;
 import com.aianalyzer.domain.Role;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
@@ -20,8 +19,7 @@ public final class AuthDto {
             Long id,
             String name,
             String email,
-            Role role,
-            Department department
+            Role role
     ) {
     }
 

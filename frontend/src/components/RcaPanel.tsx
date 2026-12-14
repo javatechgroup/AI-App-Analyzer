@@ -9,16 +9,13 @@ import {
   GitCommitHorizontal,
   Image as ImageIcon,
   Minimize2,
+  RotateCw,
   Search,
   SearchCheck,
-  ShieldAlert,
-  Sparkles,
-  UserCheck,
-  UserPlus,
   Video,
   XCircle,
 } from 'lucide-react';
-import type { ApprovalStatus, Department, RcaPlanRecord, Role, TestCaseRecord, UserRecord } from '../types/api';
+import type { ApprovalStatus, RcaPlanRecord, TestCaseRecord } from '../types/api';
 
 function ApprovalBadge({ status }: { status: ApprovalStatus }) {
   const styles: Record<ApprovalStatus, string> = {
@@ -26,25 +23,10 @@ function ApprovalBadge({ status }: { status: ApprovalStatus }) {
     APPROVED: 'bg-emerald-50 text-emerald-700 ring-emerald-600/20',
     REJECTED: 'bg-rose-50 text-rose-700 ring-rose-600/20',
   };
+  const label = status === 'APPROVED' ? 'FIX APPLIED' : status;
   return (
     <span className={`inline-flex items-center rounded-md px-2 py-0.5 text-xs font-semibold ring-1 ring-inset ${styles[status]}`}>
-      {status}
-    </span>
-  );
-}
-
-function DeptBadge({ dept }: { dept: Department | null }) {
-  if (!dept) return null;
-  const styles: Record<Department, string> = {
-    UI: 'bg-violet-50 text-violet-700 ring-violet-600/20',
-    DEV: 'bg-emerald-50 text-emerald-700 ring-emerald-600/20',
-    SECURITY: 'bg-amber-50 text-amber-800 ring-amber-600/20',
-    QA: 'bg-sky-50 text-sky-700 ring-sky-600/20',
-    ALL: 'bg-slate-100 text-slate-700 ring-slate-500/20',
-  };
-  return (
-    <span className={`inline-flex items-center rounded-md px-2 py-0.5 text-[11px] font-semibold ring-1 ring-inset ${styles[dept]}`}>
-      Team: {dept}
+      {label}
     </span>
   );
 }
@@ -54,52 +36,28 @@ export function RcaPlanCard({
   linkedCase,
   expanded,
   inlineMode = false,
-  currentUserId,
-  userRole,
-  assignableUsers,
   busy,
   onToggleExpand,
   onApprovePlan,
   onRejectPlan,
-  onAssignPlan,
   onOpenEvidence,
+  onRequestCaseRca,
+  onReverifyCase,
 }: {
   plan: RcaPlanRecord;
   linkedCase?: TestCaseRecord;
   expanded: boolean;
   inlineMode?: boolean;
-  currentUserId: number;
-  userRole: Role;
-  assignableUsers: UserRecord[];
   busy: boolean;
   onToggleExpand: () => void;
   onApprovePlan: (planId: number) => void;
   onRejectPlan: (planId: number, reason: string) => void;
-  onAssignPlan: (planId: number, assignedToUserId: number | null, assignedDepartment?: Department | null) => void;
   onOpenEvidence: (tc: TestCaseRecord, kind: 'screenshot' | 'video' | 'log') => void;
+  onRequestCaseRca?: (testCaseId: number) => void;
+  onReverifyCase?: (testCaseId: number) => void;
 }) {
   const [rejectOpen, setRejectOpen] = useState(false);
   const [rejectReason, setRejectReason] = useState('');
-  const [draftAssignee, setDraftAssignee] = useState<string>(
-    plan.assignedToUserId ? String(plan.assignedToUserId) : ''
-  );
-
-  useEffect(() => {
-    setDraftAssignee(plan.assignedToUserId ? String(plan.assignedToUserId) : '');
-  }, [plan.assignedToUserId]);
-
-  const isEngineer =
-    userRole === 'UI_DEVELOPER' || userRole === 'BACKEND_DEVELOPER' || userRole === 'SECURITY_ENGINEER';
-  const canReject = isEngineer || userRole === 'MANAGER';
-  const canAssign = userRole !== 'ADMIN';
-  const nonAdminUsers = assignableUsers.filter((u) => u.role !== 'ADMIN');
-  const assignedToSomeoneElse =
-    plan.assignedToUserId !== null && plan.assignedToUserId !== currentUserId;
-  const sortedUsers = [...nonAdminUsers].sort((a, b) => {
-    const aMatch = plan.assignedDepartment && a.department === plan.assignedDepartment ? 0 : 1;
-    const bMatch = plan.assignedDepartment && b.department === plan.assignedDepartment ? 0 : 1;
-    return aMatch - bMatch;
-  });
 
   return (
     <div
@@ -133,21 +91,24 @@ export function RcaPlanCard({
               {plan.testCategory ? ` · ${plan.testCategory}` : ''}
             </span>
           )}
-          <DeptBadge dept={plan.assignedDepartment} />
           <ApprovalBadge status={plan.approvalStatus} />
+          {linkedCase?.reverifyStatus === 'PASSED' && (
+            <span className="inline-flex items-center gap-1 rounded bg-emerald-50 border border-emerald-200 px-2 py-0.5 text-[11px] font-semibold text-emerald-800">
+              <CheckCircle2 className="h-3 w-3 text-emerald-600" />
+              Verified Fixed
+            </span>
+          )}
+          {linkedCase?.reverifyStatus === 'FAILED' && (
+            <span className="inline-flex items-center gap-1 rounded bg-rose-50 border border-rose-200 px-2 py-0.5 text-[11px] font-semibold text-rose-700">
+              <XCircle className="h-3 w-3 text-rose-600" />
+              Re-verify Failed
+            </span>
+          )}
           {!expanded && (
             <span className="text-xs text-slate-600 truncate max-w-md">{plan.rootCauseSummary}</span>
           )}
         </div>
         <div className="flex items-center gap-2 text-[11px] text-slate-500 shrink-0">
-          {plan.assignedToName ? (
-            <span className="inline-flex items-center gap-1 rounded-md bg-white border border-slate-200 px-2 py-0.5 font-medium text-slate-700">
-              <UserCheck className="h-3 w-3 text-indigo-600" />
-              {plan.assignedToName}
-            </span>
-          ) : (
-            <span className="text-amber-700 font-medium">Unassigned</span>
-          )}
           <span className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2 py-0.5 font-semibold text-slate-700">
             {expanded ? (
               <>
@@ -166,39 +127,6 @@ export function RcaPlanCard({
 
       {expanded && (
         <div className="px-4 pb-4 pt-3 border-t border-slate-200/80 space-y-3 bg-white">
-          {canAssign && plan.approvalStatus === 'PENDING' && (
-            <div className="flex flex-wrap items-center gap-2 rounded-lg bg-slate-50/70 border border-slate-200/80 px-3 py-2">
-              <span className="inline-flex items-center gap-1 text-xs font-medium text-slate-600">
-                <UserPlus className="h-3.5 w-3.5 text-indigo-600" />
-                Assign Bug:
-              </span>
-              <select
-                value={draftAssignee}
-                onChange={(e) => setDraftAssignee(e.target.value)}
-                className="flex-1 min-w-[200px] rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs"
-              >
-                <option value="">Unassigned ({plan.assignedDepartment || 'Team'} Queue)</option>
-                {sortedUsers.map((u) => (
-                  <option key={u.id} value={u.id}>
-                    {u.name} ({u.role.replace(/_/g, ' ')} · {u.department})
-                  </option>
-                ))}
-              </select>
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => {
-                  const uid = draftAssignee ? Number(draftAssignee) : null;
-                  const picked = nonAdminUsers.find((u) => u.id === uid);
-                  onAssignPlan(plan.id, uid, picked ? picked.department : plan.assignedDepartment);
-                }}
-                className="rounded-md bg-indigo-600 px-3 py-1 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-60 cursor-pointer"
-              >
-                Assign Bug
-              </button>
-            </div>
-          )}
-
           <p className="text-sm text-slate-800 leading-relaxed">{plan.rootCauseSummary}</p>
 
           <div className="flex items-center gap-2 flex-wrap text-xs">
@@ -209,9 +137,6 @@ export function RcaPlanCard({
                 {f}
               </span>
             ))}
-            <span className="ml-auto text-[11px] text-slate-500">
-              Requested by {plan.requestedByName}
-            </span>
           </div>
 
           {linkedCase && (linkedCase.videoPath || linkedCase.screenshotPath || linkedCase.logPath) && (
@@ -265,40 +190,40 @@ export function RcaPlanCard({
             })}
           </pre>
 
-          {plan.approvalStatus === 'PENDING' && (
+          {plan.approvalStatus === 'PENDING' ? (
             <div className="pt-1 flex flex-wrap items-center justify-between gap-3">
               <div className="inline-flex items-center gap-1.5 text-[11px] text-slate-500">
                 <GitCommitHorizontal className="h-3.5 w-3.5" />
-                Patches local folder only — Developer commits to Git manually after re-verification.
+                Patches local workspace only — commit to Git manually after verifying.
               </div>
               <div className="flex items-center gap-2 flex-wrap">
-                {isEngineer && !assignedToSomeoneElse ? (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => onApprovePlan(plan.id)}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-60 cursor-pointer"
+                >
+                  <CheckCircle2 className="h-3.5 w-3.5" />
+                  Apply Fix &amp; Re-verify
+                </button>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => setRejectOpen((v) => !v)}
+                  className="inline-flex items-center gap-1 rounded-lg border border-rose-300 bg-white px-3 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-50 cursor-pointer"
+                >
+                  <XCircle className="h-3.5 w-3.5" />
+                  Reject
+                </button>
+                {linkedCase && onRequestCaseRca && (
                   <button
                     type="button"
                     disabled={busy}
-                    onClick={() => onApprovePlan(plan.id)}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-60 cursor-pointer"
+                    onClick={() => onRequestCaseRca(linkedCase.id)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer"
                   >
-                    <CheckCircle2 className="h-3.5 w-3.5" />
-                    Approve &amp; Execute Local Fix
-                  </button>
-                ) : (
-                  <span className="inline-flex items-center gap-1 text-xs text-amber-700 bg-amber-50 border border-amber-200 px-2.5 py-1 rounded-md">
-                    <ShieldAlert className="h-3.5 w-3.5" />
-                    {assignedToSomeoneElse && plan.assignedToName
-                      ? `Assigned to ${plan.assignedToName}`
-                      : 'Awaiting Engineer approval'}
-                  </span>
-                )}
-                {canReject && (
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => setRejectOpen((v) => !v)}
-                    className="inline-flex items-center gap-1 rounded-lg border border-rose-300 bg-white px-3 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-50 cursor-pointer"
-                  >
-                    <XCircle className="h-3.5 w-3.5" />
-                    Reject
+                    <SearchCheck className="h-3.5 w-3.5" />
+                    Regenerate RCA
                   </button>
                 )}
                 <button
@@ -311,6 +236,48 @@ export function RcaPlanCard({
                 </button>
               </div>
             </div>
+          ) : (
+            <div className="space-y-2 pt-1">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
+                <div>
+                  {plan.approvalStatus === 'APPROVED' ? 'Fix applied' : 'Rejected'}
+                  {plan.approvedByName ? ` by ${plan.approvedByName}` : ''}
+                  {plan.rejectionReason ? ` — "${plan.rejectionReason}"` : ''}
+                </div>
+                <div className="flex items-center gap-2 flex-wrap">
+                  {linkedCase && onRequestCaseRca && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => onRequestCaseRca(linkedCase.id)}
+                      className="inline-flex items-center gap-1 rounded-md bg-slate-900 px-2.5 py-1 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-60 cursor-pointer"
+                    >
+                      <SearchCheck className="h-3 w-3" />
+                      Regenerate RCA
+                    </button>
+                  )}
+                  {linkedCase && onReverifyCase && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => onReverifyCase(linkedCase.id)}
+                      className="inline-flex items-center gap-1 rounded-md bg-emerald-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-60 cursor-pointer"
+                    >
+                      <RotateCw className="h-3 w-3" />
+                      Re-verify
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={onToggleExpand}
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-600 hover:bg-slate-100 cursor-pointer"
+                  >
+                    <ChevronUp className="h-3.5 w-3.5" />
+                    Minimize
+                  </button>
+                </div>
+              </div>
+            </div>
           )}
 
           {rejectOpen && (
@@ -318,7 +285,7 @@ export function RcaPlanCard({
               <input
                 value={rejectReason}
                 onChange={(e) => setRejectReason(e.target.value)}
-                placeholder="Reason for rejecting resolution plan..."
+                placeholder="Reason for rejecting this fix..."
                 className="flex-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs"
               />
               <button
@@ -335,23 +302,6 @@ export function RcaPlanCard({
               </button>
             </div>
           )}
-
-          {plan.approvalStatus !== 'PENDING' && (
-            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600 pt-1">
-              <div>
-                {plan.approvalStatus} by <span className="font-semibold">{plan.approvedByName}</span>
-                {plan.rejectionReason ? ` — "${plan.rejectionReason}"` : ''}
-              </div>
-              <button
-                type="button"
-                onClick={onToggleExpand}
-                className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-600 hover:bg-slate-100 cursor-pointer"
-              >
-                <ChevronUp className="h-3.5 w-3.5" />
-                Minimize
-              </button>
-            </div>
-          )}
         </div>
       )}
     </div>
@@ -359,62 +309,59 @@ export function RcaPlanCard({
 }
 
 export function RcaPanel({
-  currentUserId,
-  userRole,
   rcaPlans,
   testCases,
-  assignableUsers,
   canRequestRca,
   busy,
   onRequestRca,
   onApprovePlan,
   onRejectPlan,
-  onAssignPlan,
-  onAutoAssign,
   onOpenEvidence,
+  onRequestCaseRca,
+  onReverifyCase,
 }: {
-  currentUserId: number;
-  userRole: Role;
   rcaPlans: RcaPlanRecord[];
   testCases: TestCaseRecord[];
-  assignableUsers: UserRecord[];
   canRequestRca: boolean;
   busy: boolean;
   onRequestRca: (extraGuidance: string) => void;
   onApprovePlan: (planId: number) => void;
   onRejectPlan: (planId: number, reason: string) => void;
-  onAssignPlan: (planId: number, assignedToUserId: number | null, assignedDepartment?: Department | null) => void;
-  onAutoAssign: () => void;
   onOpenEvidence: (tc: TestCaseRecord, kind: 'screenshot' | 'video' | 'log') => void;
+  onRequestCaseRca?: (testCaseId: number) => void;
+  onReverifyCase?: (testCaseId: number) => void;
 }) {
   const [guidance, setGuidance] = useState('');
   const [search, setSearch] = useState('');
-  const [deptFilter, setDeptFilter] = useState<Department | 'ALL'>('ALL');
   const [statusFilter, setStatusFilter] = useState<ApprovalStatus | 'ALL'>('ALL');
   const [expandedIds, setExpandedIds] = useState<Set<number>>(new Set());
   const autoExpandedSingleIdRef = useRef<number | null>(null);
   const [visibleLimit, setVisibleLimit] = useState(20);
 
-  useEffect(() => {
-    // Auto-expand only the first time a single plan appears so user minimize clicks persist
-    if (rcaPlans.length === 1 && autoExpandedSingleIdRef.current !== rcaPlans[0].id) {
-      autoExpandedSingleIdRef.current = rcaPlans[0].id;
-      setExpandedIds(new Set([rcaPlans[0].id]));
+  // Deduplicate defensively so each testCaseCode shows at most 1 active card (newest first)
+  const uniquePlans: RcaPlanRecord[] = [];
+  const seenCodes = new Set<string>();
+  for (const plan of rcaPlans) {
+    const key = plan.testCaseCode ? plan.testCaseCode.trim().toUpperCase() : `RUN_${plan.id}`;
+    if (!seenCodes.has(key)) {
+      seenCodes.add(key);
+      uniquePlans.push(plan);
     }
-  }, [rcaPlans]);
+  }
 
-  const isEngineer =
-    userRole === 'UI_DEVELOPER' || userRole === 'BACKEND_DEVELOPER' || userRole === 'SECURITY_ENGINEER';
-  const hasUnassignedPending = rcaPlans.some((p) => p.approvalStatus === 'PENDING' && !p.assignedToUserId);
+  useEffect(() => {
+    if (uniquePlans.length === 1 && autoExpandedSingleIdRef.current !== uniquePlans[0].id) {
+      autoExpandedSingleIdRef.current = uniquePlans[0].id;
+      setExpandedIds(new Set([uniquePlans[0].id]));
+    }
+  }, [uniquePlans]);
 
   const q = search.trim().toLowerCase();
-  const filteredPlans = rcaPlans.filter((plan) => {
-    if (deptFilter !== 'ALL' && plan.assignedDepartment !== deptFilter) return false;
+  const filteredPlans = uniquePlans.filter((plan) => {
     if (statusFilter !== 'ALL' && plan.approvalStatus !== statusFilter) return false;
     if (!q) return true;
     return (
       (plan.testCaseCode ?? '').toLowerCase().includes(q) ||
-      (plan.assignedToName ?? '').toLowerCase().includes(q) ||
       plan.rootCauseSummary.toLowerCase().includes(q) ||
       plan.affectedFiles.some((f) => f.toLowerCase().includes(q))
     );
@@ -433,27 +380,14 @@ export function RcaPanel({
 
   return (
     <div className="rounded-b-xl bg-white border border-t-0 border-slate-200 p-5 space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
-        <div>
-          <h2 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
-            <SearchCheck className="h-4 w-4 text-indigo-600" />
-            Root Cause Analysis (RCA) &amp; Per-Bug Resolution Plans
-          </h2>
-          <p className="text-xs text-slate-500 mt-0.5">
-            Each failed test gets its own RCA card so QA can assign Frontend, Backend, and Security bugs to different developers.
-          </p>
-        </div>
-        {(userRole === 'QA_TESTER' || userRole === 'MANAGER') && hasUnassignedPending && (
-          <button
-            type="button"
-            disabled={busy}
-            onClick={onAutoAssign}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100 disabled:opacity-60 cursor-pointer"
-          >
-            <Sparkles className="h-3.5 w-3.5" />
-            Auto-Route Bugs by Team
-          </button>
-        )}
+      <div className="border-b border-slate-100 pb-3">
+        <h2 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
+          <SearchCheck className="h-4 w-4 text-indigo-600" />
+          Root Cause Analysis (RCA) &amp; Local Fix Plans
+        </h2>
+        <p className="text-xs text-slate-500 mt-0.5">
+          Inspect the root cause and diff for each failed test, then apply the fix locally and re-verify.
+        </p>
       </div>
 
       {canRequestRca && (
@@ -461,11 +395,7 @@ export function RcaPanel({
           <input
             value={guidance}
             onChange={(e) => setGuidance(e.target.value)}
-            placeholder={
-              isEngineer
-                ? 'Add a technical hint to refine your assigned bug RCA...'
-                : 'Optional RCA hint (e.g., check DTO validation or inline form alert)...'
-            }
+            placeholder="Optional RCA hint (e.g., check DTO validation or inline form alert)..."
             className="flex-1 rounded-lg border border-slate-300 px-3 py-2 text-xs focus:border-indigo-600 focus:outline-none"
           />
           <button
@@ -478,16 +408,12 @@ export function RcaPanel({
             className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-60 cursor-pointer shrink-0"
           >
             <SearchCheck className="h-3.5 w-3.5" />
-            {isEngineer
-              ? 'Refine RCA with Hint'
-              : rcaPlans.length > 0
-                ? 'Re-generate RCA'
-                : 'Generate RCA & Fix Plans'}
+            {uniquePlans.length > 0 ? 'Re-generate RCA' : 'Generate RCA & Fix Plans'}
           </button>
         </div>
       )}
 
-      {rcaPlans.length > 1 && (
+      {uniquePlans.length > 1 && (
         <div className="flex flex-wrap items-center gap-2 rounded-lg bg-slate-50 border border-slate-200 p-2.5">
           <div className="relative flex-1 min-w-[180px]">
             <Search className="h-3.5 w-3.5 text-slate-400 absolute left-2.5 top-2" />
@@ -497,22 +423,10 @@ export function RcaPanel({
                 setSearch(e.target.value);
                 setVisibleLimit(20);
               }}
-              placeholder="Filter bugs by code (TC-), file, or developer..."
+              placeholder="Filter bugs by code (TC-) or file..."
               className="w-full rounded-md border border-slate-300 bg-white pl-8 pr-2.5 py-1 text-xs focus:border-indigo-600 focus:outline-none"
             />
           </div>
-          {!isEngineer && (
-            <select
-              value={deptFilter}
-              onChange={(e) => setDeptFilter(e.target.value as Department | 'ALL')}
-              className="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs"
-            >
-              <option value="ALL">All Teams</option>
-              <option value="UI">UI</option>
-              <option value="DEV">DEV</option>
-              <option value="SECURITY">SECURITY</option>
-            </select>
-          )}
           <select
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value as ApprovalStatus | 'ALL')}
@@ -520,11 +434,11 @@ export function RcaPanel({
           >
             <option value="ALL">All Status</option>
             <option value="PENDING">PENDING</option>
-            <option value="APPROVED">APPROVED</option>
+            <option value="APPROVED">FIX APPLIED</option>
             <option value="REJECTED">REJECTED</option>
           </select>
           <span className="text-[11px] font-mono text-slate-500 px-1">
-            {filteredPlans.length} of {rcaPlans.length}
+            {filteredPlans.length} of {uniquePlans.length}
           </span>
           <button
             type="button"
@@ -545,7 +459,7 @@ export function RcaPanel({
         </div>
       )}
 
-      {rcaPlans.length === 0 ? (
+      {uniquePlans.length === 0 ? (
         <div className="rounded-lg border border-dashed border-slate-200 bg-slate-50/70 p-4 text-xs text-slate-500">
           No RCA generated for this run yet. Click <strong>Generate RCA &amp; Fix Plans</strong> after execution completes.
         </div>
@@ -567,27 +481,25 @@ export function RcaPanel({
                 plan={plan}
                 linkedCase={linkedCase}
                 expanded={expandedIds.has(plan.id)}
-                currentUserId={currentUserId}
-                userRole={userRole}
-                assignableUsers={assignableUsers}
                 busy={busy}
                 onToggleExpand={() => toggleExpand(plan.id)}
                 onApprovePlan={onApprovePlan}
                 onRejectPlan={onRejectPlan}
-                onAssignPlan={onAssignPlan}
                 onOpenEvidence={onOpenEvidence}
+                onRequestCaseRca={onRequestCaseRca}
+                onReverifyCase={onReverifyCase}
               />
             );
           })}
 
           {filteredPlans.length > visibleLimit && (
-            <div className="pt-2 text-center">
+            <div className="pt-1 flex justify-center">
               <button
                 type="button"
-                onClick={() => setVisibleLimit((v) => v + 20)}
+                onClick={() => setVisibleLimit((n) => n + 20)}
                 className="rounded-lg border border-slate-300 bg-white px-4 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
               >
-                Show 20 more ({filteredPlans.length - visibleLimit} remaining)
+                Show {Math.min(20, filteredPlans.length - visibleLimit)} more ({filteredPlans.length - visibleLimit} remaining)
               </button>
             </div>
           )}

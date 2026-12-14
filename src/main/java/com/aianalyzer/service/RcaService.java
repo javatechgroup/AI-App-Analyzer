@@ -16,7 +16,6 @@ import com.aianalyzer.domain.TestRun;
 import com.aianalyzer.dto.RcaDto.RejectRcaRequest;
 import com.aianalyzer.dto.RcaDto.RequestRcaRequest;
 import com.aianalyzer.exception.BadRequestException;
-import com.aianalyzer.exception.ForbiddenException;
 import com.aianalyzer.exception.NotFoundException;
 import com.aianalyzer.repository.ProjectRepository;
 import com.aianalyzer.repository.RcaPlanRepository;
@@ -29,7 +28,9 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 import org.slf4j.Logger;
@@ -81,7 +82,7 @@ public class RcaService {
         String extraGuidance = request != null ? request.extraGuidance() : null;
         List<Long> requestedIds = request != null ? request.testCaseIds() : null;
         List<TestCase> allCases = testCaseRepository.findByRunIdOrderByIdAsc(runId);
-        List<FailedTestItem> targetItems = selectTargetCases(currentUser, run, allCases, requestedIds);
+        List<FailedTestItem> targetItems = selectTargetCases(run, allCases, requestedIds);
         if (targetItems.isEmpty()) {
             throw new BadRequestException("No eligible test cases found to analyze for RCA");
         }
@@ -113,20 +114,14 @@ public class RcaService {
 
     @Transactional
     public RunFixCommand approvePlanAndCreateReverifyRun(
-            AuthenticatedUser engineer,
+            AuthenticatedUser actor,
             Long planId,
             String callbackBaseUrl
     ) {
-        if (!engineer.role().isEngineer()) {
-            throw new ForbiddenException("Only UI, Backend, or Security Engineers can approve and execute code fixes");
-        }
         RcaPlan plan = rcaPlanRepository.findById(planId)
                 .orElseThrow(() -> new NotFoundException("RCA plan not found: " + planId));
         if (plan.getApprovalStatus() != ApprovalStatus.PENDING) {
             throw new BadRequestException("RCA plan is already " + plan.getApprovalStatus());
-        }
-        if (plan.getAssignedToUserId() != null && !plan.getAssignedToUserId().equals(engineer.id())) {
-            throw new ForbiddenException("This bug plan is assigned to another engineer");
         }
 
         TestRun originalRun = testRunRepository.findById(plan.getRunId())
@@ -135,7 +130,7 @@ public class RcaService {
                 .orElseThrow(() -> new NotFoundException("Project not found: " + originalRun.getProjectId()));
 
         plan.setApprovalStatus(ApprovalStatus.APPROVED);
-        plan.setApprovedBy(engineer.id());
+        plan.setApprovedBy(actor.id());
         plan.setApprovedAt(Instant.now());
         plan.setExecutedAt(Instant.now());
         rcaPlanRepository.save(plan);
@@ -148,7 +143,7 @@ public class RcaService {
                 originalRun.getId(),
                 "FIX_APPROVED",
                 "DONE",
-                engineer.name() + " approved Resolution Plan #" + plan.getId() + " — launching REVERIFY run"
+                actor.name() + " applied Resolution Plan #" + plan.getId() + " — launching REVERIFY run"
         ));
 
         String rawToken = callbackTokenService.generateRawToken();
@@ -162,10 +157,8 @@ public class RcaService {
         reverify.setRunType(RunType.REVERIFY);
         reverify.setParentRunId(originalRun.getId());
         reverify.setStatus(RunStatus.FIXING);
-        reverify.setAssignedToUserId(engineer.id());
-        reverify.setAssignedDepartment(engineer.department());
         reverify.setCallbackTokenHash(callbackTokenService.hashToken(rawToken));
-        reverify.setTriggeredBy(engineer.id());
+        reverify.setTriggeredBy(actor.id());
         TestRun savedReverify = testRunRepository.save(reverify);
 
         List<TestCase> sourceCases = testCaseRepository.findByRunIdOrderByIdAsc(originalRun.getId());
@@ -173,8 +166,7 @@ public class RcaService {
         List<SelectedTestItem> itemsToReverify = new ArrayList<>();
 
         for (TestCase src : sourceCases) {
-            boolean shouldRun = shouldIncludeInReverify(plan, src, sourceCases);
-            if (!shouldRun) {
+            if (!shouldIncludeInReverify(plan, src, sourceCases)) {
                 continue;
             }
             TestCase copy = new TestCase();
@@ -240,74 +232,63 @@ public class RcaService {
     }
 
     private List<FailedTestItem> selectTargetCases(
-            AuthenticatedUser currentUser,
             TestRun run,
             List<TestCase> allCases,
             List<Long> requestedCaseIds
     ) {
-        if (currentUser.role().isEngineer()) {
-            return selectEngineerTargetCases(currentUser, run, allCases, requestedCaseIds);
-        }
+        Map<String, TestCase> latestFailedReverify = loadLatestFailedReverifyByCode(run.getId());
         if (requestedCaseIds != null && !requestedCaseIds.isEmpty()) {
             Set<Long> filter = Set.copyOf(requestedCaseIds);
             return allCases.stream()
                     .filter(tc -> filter.contains(tc.getId()))
-                    .map(this::toFailedItem)
+                    .map(tc -> toFailedItem(tc, latestFailedReverify))
                     .toList();
         }
         List<FailedTestItem> failed = allCases.stream()
                 .filter(tc -> tc.getStatus() == TestCaseStatus.FAILED)
-                .map(this::toFailedItem)
+                .map(tc -> toFailedItem(tc, latestFailedReverify))
                 .toList();
         if (!failed.isEmpty()) {
             return failed;
         }
         return allCases.stream()
                 .filter(TestCase::isSelected)
-                .map(this::toFailedItem)
+                .map(tc -> toFailedItem(tc, latestFailedReverify))
                 .toList();
     }
 
-    private List<FailedTestItem> selectEngineerTargetCases(
-            AuthenticatedUser engineer,
-            TestRun run,
-            List<TestCase> allCases,
-            List<Long> requestedCaseIds
-    ) {
-        List<RcaPlan> myPendingPlans = rcaPlanRepository.findByRunIdOrderByIdDesc(run.getId()).stream()
-                .filter(p -> p.getApprovalStatus() == ApprovalStatus.PENDING)
-                .filter(p -> engineer.id().equals(p.getAssignedToUserId()))
+    private Map<String, TestCase> loadLatestFailedReverifyByCode(Long parentRunId) {
+        List<TestRun> children = testRunRepository.findByParentRunIdIn(List.of(parentRunId)).stream()
+                .filter(c -> c.getRunType() == RunType.REVERIFY)
+                .sorted((a, b) -> Long.compare(b.getId(), a.getId()))
                 .toList();
-        Set<Long> caseIds = myPendingPlans.stream()
-                .map(RcaPlan::getTestCaseId)
-                .filter(java.util.Objects::nonNull)
-                .collect(Collectors.toSet());
-        Set<String> caseCodes = myPendingPlans.stream()
-                .map(RcaPlan::getTestCaseCode)
-                .filter(c -> c != null && !c.isBlank())
-                .map(String::toUpperCase)
-                .collect(Collectors.toSet());
-        Set<Long> directIds = allCases.stream()
-                .filter(tc -> engineer.id().equals(tc.getAssignedToUserId()))
-                .map(TestCase::getId)
-                .collect(Collectors.toSet());
-        if (caseIds.isEmpty() && caseCodes.isEmpty() && directIds.isEmpty()) {
-            throw new BadRequestException("No pending bugs are assigned to you on this run");
+        if (children.isEmpty()) {
+            return Map.of();
         }
-        Set<Long> reqSet = requestedCaseIds != null && !requestedCaseIds.isEmpty()
-                ? Set.copyOf(requestedCaseIds)
-                : null;
-        return allCases.stream()
-                .filter(tc -> caseIds.contains(tc.getId())
-                        || caseCodes.contains(tc.getCode().toUpperCase())
-                        || directIds.contains(tc.getId()))
-                .filter(tc -> reqSet == null || reqSet.contains(tc.getId()))
-                .map(this::toFailedItem)
-                .toList();
+        List<Long> childIds = children.stream().map(TestRun::getId).toList();
+        Map<Long, List<TestCase>> casesByChild = testCaseRepository.findByRunIdIn(childIds).stream()
+                .collect(Collectors.groupingBy(TestCase::getRunId));
+
+        Map<String, TestCase> latestByCode = new HashMap<>();
+        for (TestRun child : children) {
+            for (TestCase ctc : casesByChild.getOrDefault(child.getId(), List.of())) {
+                String code = ctc.getCode().trim().toUpperCase();
+                latestByCode.putIfAbsent(code, ctc);
+            }
+        }
+        latestByCode.entrySet().removeIf(e -> e.getValue().getStatus() != TestCaseStatus.FAILED);
+        return latestByCode;
     }
 
-    private FailedTestItem toFailedItem(TestCase tc) {
-        return new FailedTestItem(tc.getCode(), tc.getCategory(), tc.getTitle(), tc.getErrorMessage(), tc.getLogPath());
+    private FailedTestItem toFailedItem(TestCase tc, Map<String, TestCase> latestFailedReverify) {
+        TestCase latest = latestFailedReverify.get(tc.getCode().trim().toUpperCase());
+        String err = latest != null && latest.getErrorMessage() != null && !latest.getErrorMessage().isBlank()
+                ? latest.getErrorMessage()
+                : tc.getErrorMessage();
+        String logPath = latest != null && latest.getLogPath() != null && !latest.getLogPath().isBlank()
+                ? latest.getLogPath()
+                : tc.getLogPath();
+        return new FailedTestItem(tc.getCode(), tc.getCategory(), tc.getTitle(), err, logPath);
     }
 
     private boolean shouldIncludeInReverify(RcaPlan plan, TestCase src, List<TestCase> sourceCases) {

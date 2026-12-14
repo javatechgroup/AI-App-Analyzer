@@ -1,6 +1,5 @@
 package com.aianalyzer.service;
 
-import com.aianalyzer.domain.Department;
 import com.aianalyzer.domain.JiraMode;
 import com.aianalyzer.domain.Project;
 import com.aianalyzer.domain.Role;
@@ -40,22 +39,12 @@ public class DevDataSeeder implements ApplicationRunner {
     @Override
     @Transactional
     public void run(ApplicationArguments args) {
-        if (userRepository.count() > 0) {
-            return;
-        }
-
         String encoded = passwordEncoder.encode(devSeedPass);
 
-        User admin = userRepository.save(new User("System Admin", "admin@local", encoded, Role.ADMIN, Department.ALL, null));
-        User qaMgr = userRepository.save(new User("QA Manager", "qa.mgr@local", encoded, Role.MANAGER, Department.QA, null));
-        User uiMgr = userRepository.save(new User("UI Manager", "ui.mgr@local", encoded, Role.MANAGER, Department.UI, null));
-        User devMgr = userRepository.save(new User("DEV Manager", "dev.mgr@local", encoded, Role.MANAGER, Department.DEV, null));
-        User secMgr = userRepository.save(new User("Security Manager", "sec.mgr@local", encoded, Role.MANAGER, Department.SECURITY, null));
-
-        User qaTester = userRepository.save(new User("Alex QA", "qa@local", encoded, Role.QA_TESTER, Department.QA, qaMgr.getId()));
-        userRepository.save(new User("Maya UI Dev", "ui.dev@local", encoded, Role.UI_DEVELOPER, Department.UI, uiMgr.getId()));
-        userRepository.save(new User("Sam Backend Dev", "be.dev@local", encoded, Role.BACKEND_DEVELOPER, Department.DEV, devMgr.getId()));
-        userRepository.save(new User("Priya Security Eng", "sec.eng@local", encoded, Role.SECURITY_ENGINEER, Department.SECURITY, secMgr.getId()));
+        User admin = userRepository.findByEmailIgnoreCase("admin@local")
+                .orElseGet(() -> userRepository.save(new User("System Admin", "admin@local", encoded, Role.ADMIN)));
+        User defaultUser = userRepository.findByEmailIgnoreCase("user@local")
+                .orElseGet(() -> userRepository.save(new User("Developer", "user@local", encoded, Role.USER)));
 
         if (projectRepository.count() == 0) {
             Project demo = new Project();
@@ -63,7 +52,7 @@ public class DevDataSeeder implements ApplicationRunner {
             demo.setJiraMode(JiraMode.MOCK);
             demo.setLocalRepoPath(Path.of("").toAbsolutePath().toString());
             demo.setAppBaseUrl("http://localhost:5173");
-            demo.setCreatedBy(qaTester.getId() != null ? qaTester.getId() : admin.getId());
+            demo.setCreatedBy(defaultUser.getId() != null ? defaultUser.getId() : admin.getId());
             projectRepository.save(demo);
         }
     }

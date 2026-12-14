@@ -3,7 +3,6 @@ package com.aianalyzer.bridge;
 import com.aianalyzer.bridge.LocalRepoScanner.RepoDiscovery;
 import com.aianalyzer.bridge.RunExecutionCommand.SelectedTestItem;
 import com.aianalyzer.bridge.RunRcaCommand.FailedTestItem;
-import com.aianalyzer.domain.Department;
 import com.aianalyzer.domain.IssueCategory;
 import com.aianalyzer.domain.TestCaseStatus;
 import com.aianalyzer.domain.TestCategory;
@@ -200,9 +199,7 @@ public class DemoAgentBridge implements AgentBridge {
                 List.of(targetFile),
                 proposedDiff,
                 command.requestedByUserId(),
-                item.code(),
-                defaultDepartmentFor(item.category()),
-                null
+                item.code()
         );
     }
 
@@ -260,14 +257,6 @@ public class DemoAgentBridge implements AgentBridge {
             case BACKEND -> pickRelevantFile(discovery.backendFiles(), titleLower, "src/main/java/Controller.java");
             case FRONTEND -> pickRelevantFile(discovery.frontendFiles(), titleLower, "frontend/src/App.tsx");
             case SECURITY -> pickRelevantFile(discovery.securityFiles(), titleLower, "src/main/java/SecurityConfig.java");
-        };
-    }
-
-    private Department defaultDepartmentFor(TestCategory category) {
-        return switch (category) {
-            case FRONTEND -> Department.UI;
-            case BACKEND -> Department.DEV;
-            case SECURITY -> Department.SECURITY;
         };
     }
 
@@ -377,26 +366,30 @@ public class DemoAgentBridge implements AgentBridge {
         }
         try {
             String source = Files.readString(loginFile);
-            if (source.contains("data-testid=\"login-error\"")) {
-                return false;
+            String updated = source;
+            if (!updated.contains("Email and password are required.")) {
+                updated = updated
+                        .replace(
+                                "    e.preventDefault();\r\n    setError(null);\r\n    setSubmitting(true);",
+                                "    e.preventDefault();\r\n    setError(null);\r\n    if (!email.trim() || !password.trim()) {\r\n      setError('Email and password are required.');\r\n      return;\r\n    }\r\n    setSubmitting(true);"
+                        )
+                        .replace(
+                                "    e.preventDefault();\n    setError(null);\n    setSubmitting(true);",
+                                "    e.preventDefault();\n    setError(null);\n    if (!email.trim() || !password.trim()) {\n      setError('Email and password are required.');\n      return;\n    }\n    setSubmitting(true);"
+                        );
             }
-            String updated = source
-                    .replace(
-                            "    e.preventDefault();\r\n    setError(null);\r\n    setSubmitting(true);",
-                            "    e.preventDefault();\r\n    setError(null);\r\n    if (!email.trim() || !password.trim()) {\r\n      setError('Email and password are required.');\r\n      return;\r\n    }\r\n    setSubmitting(true);"
-                    )
-                    .replace(
-                            "    e.preventDefault();\n    setError(null);\n    setSubmitting(true);",
-                            "    e.preventDefault();\n    setError(null);\n    if (!email.trim() || !password.trim()) {\n      setError('Email and password are required.');\n      return;\n    }\n    setSubmitting(true);"
-                    )
-                    .replace(
-                            "<div className=\"mb-4 rounded-lg border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-sm text-rose-700\">",
-                            "<div role=\"alert\" data-testid=\"login-error\" className=\"mb-4 rounded-lg border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-sm text-rose-700\">"
-                    )
-                    .replace(
-                            "<form onSubmit={handleSubmit} className=\"space-y-4\">",
-                            "<form noValidate onSubmit={handleSubmit} className=\"space-y-4\">"
-                    );
+            if (!updated.contains("data-testid=\"login-error\"")) {
+                updated = updated.replace(
+                        "<div className=\"mb-4 rounded-lg border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-sm text-rose-700\">",
+                        "<div role=\"alert\" data-testid=\"login-error\" className=\"mb-4 rounded-lg border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-sm text-rose-700\">"
+                );
+            }
+            if (!updated.contains("<form noValidate")) {
+                updated = updated.replace(
+                        "<form onSubmit={handleSubmit} className=\"space-y-4\">",
+                        "<form noValidate onSubmit={handleSubmit} className=\"space-y-4\">"
+                );
+            }
             if (!updated.equals(source)) {
                 Files.writeString(loginFile, updated);
                 return true;

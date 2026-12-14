@@ -1,7 +1,6 @@
 package com.aianalyzer.controller;
 
-import com.aianalyzer.dto.RunDto.AssignRunRequest;
-import com.aianalyzer.dto.RunDto.CloseRunRequest;
+import com.aianalyzer.dto.PageResponse;
 import com.aianalyzer.dto.RunDto.PinRunRequest;
 import com.aianalyzer.dto.RunDto.ReverifyFilter;
 import com.aianalyzer.dto.RunDto.RunDetailResponse;
@@ -9,21 +8,17 @@ import com.aianalyzer.dto.RunDto.RunFilter;
 import com.aianalyzer.dto.RunDto.RunSummaryResponse;
 import com.aianalyzer.dto.RunDto.StartRunRequest;
 import com.aianalyzer.dto.RunDto.UpdateTestSelectionRequest;
-import com.aianalyzer.dto.UserDto.UserResponse;
 import com.aianalyzer.security.AuthenticatedUser;
 import com.aianalyzer.service.RunOrchestratorService;
 import com.aianalyzer.service.SseEmitterRegistry;
 import com.aianalyzer.service.TestRunQueryService;
-import com.aianalyzer.service.UserHierarchyService;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
-import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.web.PageableDefault;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
-import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.ModelAttribute;
@@ -43,24 +38,20 @@ public class TestRunController {
 
     private final TestRunQueryService testRunQueryService;
     private final RunOrchestratorService runOrchestratorService;
-    private final UserHierarchyService userHierarchyService;
     private final SseEmitterRegistry sseEmitterRegistry;
 
     public TestRunController(
             TestRunQueryService testRunQueryService,
             RunOrchestratorService runOrchestratorService,
-            UserHierarchyService userHierarchyService,
             SseEmitterRegistry sseEmitterRegistry
     ) {
         this.testRunQueryService = testRunQueryService;
         this.runOrchestratorService = runOrchestratorService;
-        this.userHierarchyService = userHierarchyService;
         this.sseEmitterRegistry = sseEmitterRegistry;
     }
 
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
-    @PreAuthorize("hasAnyRole('MANAGER', 'QA_TESTER', 'UI_DEVELOPER', 'BACKEND_DEVELOPER', 'SECURITY_ENGINEER')")
     public RunDetailResponse startRun(
             @AuthenticationPrincipal AuthenticatedUser currentUser,
             @Valid @RequestBody StartRunRequest request
@@ -69,39 +60,33 @@ public class TestRunController {
     }
 
     @GetMapping
-    public Page<RunSummaryResponse> listRuns(
+    public PageResponse<RunSummaryResponse> listRuns(
             @ModelAttribute RunFilter filter,
-            @AuthenticationPrincipal AuthenticatedUser currentUser,
             @PageableDefault(size = 50, sort = "startedAt", direction = Sort.Direction.DESC) Pageable pageable
     ) {
-        return testRunQueryService.listRuns(filter, currentUser, pageable);
+        return PageResponse.from(testRunQueryService.listRuns(filter, pageable));
     }
 
     @GetMapping("/{runId}")
-    public RunDetailResponse getRunDetail(
-            @PathVariable Long runId,
-            @AuthenticationPrincipal AuthenticatedUser currentUser
-    ) {
-        return testRunQueryService.getRunDetail(runId, currentUser);
+    public RunDetailResponse getRunDetail(@PathVariable Long runId) {
+        return testRunQueryService.getRunDetail(runId);
     }
 
     @GetMapping("/{runId}/reverify-runs")
-    public Page<RunSummaryResponse> listReverifyRuns(
+    public PageResponse<RunSummaryResponse> listReverifyRuns(
             @PathVariable Long runId,
             @ModelAttribute ReverifyFilter filter,
-            @AuthenticationPrincipal AuthenticatedUser currentUser,
             @PageableDefault(size = 20, sort = "startedAt", direction = Sort.Direction.DESC) Pageable pageable
     ) {
-        return testRunQueryService.listReverifyRuns(runId, filter, currentUser, pageable);
+        return PageResponse.from(testRunQueryService.listReverifyRuns(runId, filter, pageable));
     }
 
     @GetMapping("/{runId}/attempts")
-    public Page<RunSummaryResponse> listRunAttempts(
+    public PageResponse<RunSummaryResponse> listRunAttempts(
             @PathVariable Long runId,
-            @AuthenticationPrincipal AuthenticatedUser currentUser,
             @PageableDefault(size = 20, sort = "id", direction = Sort.Direction.DESC) Pageable pageable
     ) {
-        return testRunQueryService.listRunAttempts(runId, currentUser, pageable);
+        return PageResponse.from(testRunQueryService.listRunAttempts(runId, pageable));
     }
 
     @GetMapping(value = "/{runId}/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
@@ -112,7 +97,6 @@ public class TestRunController {
     }
 
     @PutMapping("/{runId}/test-cases/selection")
-    @PreAuthorize("hasAnyRole('MANAGER', 'QA_TESTER', 'UI_DEVELOPER', 'BACKEND_DEVELOPER', 'SECURITY_ENGINEER')")
     public RunDetailResponse updateTestSelection(
             @PathVariable Long runId,
             @Valid @RequestBody UpdateTestSelectionRequest request
@@ -121,18 +105,8 @@ public class TestRunController {
     }
 
     @PostMapping("/{runId}/execute")
-    @PreAuthorize("hasAnyRole('MANAGER', 'QA_TESTER', 'UI_DEVELOPER', 'BACKEND_DEVELOPER', 'SECURITY_ENGINEER')")
     public RunDetailResponse executeSelectedTests(@PathVariable Long runId) {
         return runOrchestratorService.executeSelectedTests(runId);
-    }
-
-    @PatchMapping("/{runId}/assign")
-    @PreAuthorize("hasAnyRole('MANAGER', 'QA_TESTER', 'UI_DEVELOPER', 'BACKEND_DEVELOPER', 'SECURITY_ENGINEER')")
-    public RunDetailResponse assignRun(
-            @PathVariable Long runId,
-            @RequestBody AssignRunRequest request
-    ) {
-        return runOrchestratorService.assignRun(runId, request);
     }
 
     @PatchMapping("/{runId}/pin")
@@ -143,29 +117,12 @@ public class TestRunController {
         return runOrchestratorService.setPinned(runId, request);
     }
 
-    @PostMapping("/{runId}/close")
-    @PreAuthorize("hasAnyRole('MANAGER', 'QA_TESTER')")
-    public RunDetailResponse closeRun(
+    @PostMapping("/{runId}/test-cases/{testCaseId}/reverify")
+    public RunDetailResponse reverifyTestCase(
             @AuthenticationPrincipal AuthenticatedUser currentUser,
             @PathVariable Long runId,
-            @RequestBody(required = false) CloseRunRequest request
+            @PathVariable Long testCaseId
     ) {
-        return runOrchestratorService.closeRun(currentUser, runId, request);
-    }
-
-    @PostMapping("/{runId}/reopen")
-    @PreAuthorize("hasAnyRole('MANAGER', 'QA_TESTER')")
-    public RunDetailResponse reopenRun(
-            @AuthenticationPrincipal AuthenticatedUser currentUser,
-            @PathVariable Long runId
-    ) {
-        return runOrchestratorService.reopenRun(currentUser, runId);
-    }
-
-    @GetMapping("/assignable-users")
-    public Page<UserResponse> listAssignableUsers(
-            @PageableDefault(size = 100, sort = "name", direction = Sort.Direction.ASC) Pageable pageable
-    ) {
-        return userHierarchyService.listActiveUsers(pageable);
+        return runOrchestratorService.reverifyTestCase(currentUser, runId, testCaseId);
     }
 }

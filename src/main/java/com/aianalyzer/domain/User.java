@@ -32,13 +32,6 @@ public class User {
     @Column(nullable = false, length = 30)
     private Role role;
 
-    @Enumerated(EnumType.STRING)
-    @Column(nullable = false, length = 20)
-    private Department department;
-
-    @Column(name = "manager_id")
-    private Long managerId;
-
     @Column(nullable = false)
     private boolean active = true;
 
@@ -48,13 +41,11 @@ public class User {
     public User() {
     }
 
-    public User(String name, String email, String passwordHash, Role role, Department department, Long managerId) {
+    public User(String name, String email, String passwordHash, Role role) {
         this.name = name;
         this.email = email;
         this.passwordHash = passwordHash;
         this.role = role;
-        this.department = department;
-        this.managerId = managerId;
         this.active = true;
     }
 
@@ -99,22 +90,6 @@ public class User {
 
     public void setRole(Role role) {
         this.role = role;
-    }
-
-    public Department getDepartment() {
-        return department;
-    }
-
-    public void setDepartment(Department department) {
-        this.department = department;
-    }
-
-    public Long getManagerId() {
-        return managerId;
-    }
-
-    public void setManagerId(Long managerId) {
-        this.managerId = managerId;
     }
 
     public boolean isActive() {

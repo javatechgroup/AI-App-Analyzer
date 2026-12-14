@@ -64,13 +64,6 @@ public class TestCase {
     @Column(name = "trace_path", length = 500)
     private String tracePath;
 
-    @Column(name = "assigned_to_user_id")
-    private Long assignedToUserId;
-
-    @Enumerated(EnumType.STRING)
-    @Column(name = "assigned_department", length = 20)
-    private Department assignedDepartment;
-
     public TestCase() {
     }
 
@@ -196,21 +189,5 @@ public class TestCase {
 
     public void setTracePath(String tracePath) {
         this.tracePath = tracePath;
-    }
-
-    public Long getAssignedToUserId() {
-        return assignedToUserId;
-    }
-
-    public void setAssignedToUserId(Long assignedToUserId) {
-        this.assignedToUserId = assignedToUserId;
-    }
-
-    public Department getAssignedDepartment() {
-        return assignedDepartment;
-    }
-
-    public void setAssignedDepartment(Department assignedDepartment) {
-        this.assignedDepartment = assignedDepartment;
     }
 }
