@@ -8,7 +8,7 @@ target/
 
 # Local H2 DB & Artifact Storage
 data/
-storage/
+#storage/
 
 # Node / React / Playwright
 frontend/node_modules/
